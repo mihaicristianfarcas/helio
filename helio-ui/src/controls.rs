@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::focus::{arrow_step, focus_handle, focus_ring, keep_focus, keyboard_moved, ringed};
-use crate::icon::{icon, IconName, IconSize};
+use crate::icon::{icon, IconName};
 use crate::motion::{ease, fade_in, Fade, Glide, FADE};
 use crate::theme::{rgba, Layer, Metrics, Radius, Theme, Type};
 
@@ -51,7 +51,6 @@ pub struct Button {
     kind: ButtonKind,
     theme: Theme,
     disabled: bool,
-    large: bool,
     full_width: bool,
     spinning: bool,
     tooltip: Option<SharedString>,
@@ -66,7 +65,6 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: T
         kind: ButtonKind::Quiet,
         theme,
         disabled: false,
-        large: false,
         full_width: false,
         spinning: false,
         tooltip: None,
@@ -88,7 +86,6 @@ pub fn icon_button(
         kind: ButtonKind::Ghost,
         theme,
         disabled: false,
-        large: false,
         full_width: false,
         spinning: false,
         tooltip: Some(tooltip.into()),
@@ -124,12 +121,6 @@ impl Button {
         self
     }
 
-    /// 32 pt tall: the main action of a sheet.
-    pub fn large(mut self) -> Self {
-        self.large = true;
-        self
-    }
-
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
         self
@@ -161,7 +152,6 @@ impl RenderOnce for Button {
         let focus =
             (!self.disabled).then(|| focus_handle(format!("{:?}-focus", self.id), window, cx));
         let ring = focus.as_ref().is_some_and(|f| ringed(f, window));
-        let height = if self.large { 32.0 } else { Metrics::CONTROL };
         let icon_only = self.label.is_none();
         let (fill, hover, stroke, ink) = match self.kind {
             ButtonKind::Quiet => (
@@ -184,12 +174,7 @@ impl RenderOnce for Button {
         } else {
             ink
         };
-        let radius = if self.large {
-            Radius::ROW
-        } else {
-            Radius::CONTROL
-        };
-        let icon_size = if icon_only { IconSize::REGULAR } else { 14.0 };
+        let icon_size = if icon_only { 16.0 } else { 14.0 };
         let glyph = self.icon.map(|name| {
             if self.spinning {
                 let id = ElementId::Name(format!("{:?}-turning", self.id).into());
@@ -202,19 +187,17 @@ impl RenderOnce for Button {
             .id(self.id)
             .relative()
             .flex_none()
-            .h(px(height))
-            .when(icon_only, |d| d.w(px(height)).justify_center())
-            .when(!icon_only, |d| {
-                d.px(px(if self.large { 14.0 } else { 10.0 }))
-            })
+            .h(px(Metrics::CONTROL))
+            .when(icon_only, |d| d.w(px(Metrics::CONTROL)).justify_center())
+            .when(!icon_only, |d| d.px(px(10.0)))
             .when(self.full_width, |d| d.w_full().justify_center())
             .flex()
             .items_center()
             .gap(px(6.0))
-            .rounded(px(radius))
+            .rounded(px(Radius::CONTROL))
             .bg(fill)
             .when_some(stroke, |d, s| d.border_1().border_color(s))
-            .text_size(px(if self.large { Type::BODY } else { 12.0 }))
+            .text_size(px(Type::SMALL))
             .font_weight(if self.kind == ButtonKind::Accent {
                 FontWeight::SEMIBOLD
             } else {
@@ -239,7 +222,7 @@ impl RenderOnce for Button {
         if let Some(tip) = self.tooltip {
             el = el.tooltip(move |_, cx| tooltip(tip.clone(), cx));
         }
-        el.when(ring, |d| d.child(focus_ring(t, radius, 2.0)))
+        el.when(ring, |d| d.child(focus_ring(t, Radius::CONTROL, 2.0)))
     }
 }
 
