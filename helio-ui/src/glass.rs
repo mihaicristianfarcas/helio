@@ -1,15 +1,13 @@
-//! The window's glass: it blurs what is behind it, under the theme's tints,
-//! as asides' window does (`WindowBackgroundAppearance::Blurred`).
+//! The window's glass: it blurs what is behind it, under the theme's tints
+//! (`WindowBackgroundAppearance::Blurred`).
 //!
 //! - macOS: GPUI puts an `NSVisualEffectView` under its view in the window's
-//!   content view, blurring the whole window. Exactly asides': no mask (its
-//!   `native::set_glass` keeps the blur to the pill's shapes, which a window
-//!   of pages has none of), and GPUI's alpha blending made "over"
-//!   ([`blend_alpha_over`]). One difference, made by [`dress`]: the view's
-//!   material is `underWindowBackground`, not GPUI's `selection`. Linked
+//!   content view, blurring the whole window, with no mask, and GPUI's
+//!   alpha blending made "over" ([`blend_alpha_over`]). [`dress`] makes the
+//!   view's material `underWindowBackground`, not GPUI's `selection`: linked
 //!   with the macOS 26 SDK or later, `selection` no longer blurs what is
-//!   behind the window, which then showed sharp through the tints; asides
-//!   is built with the 15.5 SDK, where it still does. Measured on macOS
+//!   behind the window, which then showed sharp through the tints (with the
+//!   15.5 SDK it still does). Measured on macOS
 //!   27.2 with stripes behind such a view (GPUI's tint removal applied):
 //!   `selection` let them through whole, `underWindowBackground` blurred
 //!   them to an even grey, the same grey `selection` gives with the 15.5
@@ -33,7 +31,7 @@
 //!   are solid. Whether it is offered is asked of the compositor once.
 //!
 //! No GPUI shadows on glass: under a translucent element a shadow fills
-//! under it too, and turned it near black (asides' AGENTS.md). Shadows stay
+//! under it too, and turned it near black. Shadows stay
 //! on what is solid (menus, tooltips, a switch's knob).
 
 use gpui::WindowBackgroundAppearance;
@@ -237,7 +235,7 @@ pub fn windows_build() -> u32 {
 /// fading in) hid the blur behind it before its colour showed, a dark square
 /// for a moment. This makes the pipelines GPUI asks for blend alpha as they
 /// blend colour ("over"), on the device GPUI draws with: call it before GPUI
-/// opens a window. It is asides' `native::blend_alpha_over`.
+/// opens a window.
 ///
 /// It changes only pipelines that blend colour "over" and add alpha. The
 /// stream's renderer (`helio_client::mac::render`) draws video without blending

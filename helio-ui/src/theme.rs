@@ -1,8 +1,6 @@
-//! Colours, type and geometry, the same as asides' (`asides-overlay`'s
-//! `controls.rs`, which started from this crate): glass the window blurs what
-//! is behind it through, warm grays in dark mode and white in light mode, one
-//! hairline weight, colour kept for status, and asides' soft blue for the one
-//! main action.
+//! Colours, type and geometry: glass the window blurs what is behind it
+//! through, warm grays in dark mode and white in light mode, one hairline
+//! weight, colour kept for status, and a soft blue for the one main action.
 //!
 //! Where the system offers no blur through GPUI (see [`crate::glass`]), the
 //! same colours are drawn opaque: [`Theme::of`] makes the surfaces solid.
@@ -31,7 +29,7 @@ const fn black(alpha: f32) -> Rgba {
     rgba(0.0, 0.0, 0.0, alpha)
 }
 
-/// asides' own colour ("soft blue cloud"): the main action and the caret;
+/// The app's own colour, a soft blue: the main action and the caret;
 /// what is selected is a glass pill instead.
 pub const ACCENT: u32 = 0xc2d6f6;
 /// The accent hovered.
@@ -168,7 +166,7 @@ pub struct Theme {
     pub selected_stroke: Rgba,
     /// A field or a quiet button (text, choices, steppers, keys): the cards'
     /// own fill and outline, so a control on a card and one beside it look
-    /// alike (asides'). Near solid: on glass, translucent controls disappear
+    /// alike. Near solid: on glass, translucent controls disappear
     /// over a light desktop. `control_hover` is one step on, solid: hovered,
     /// and what is set in a surface (a segmented control's track, a switch
     /// turned off, an icon's square, a picture's well), one shade on the
@@ -176,7 +174,7 @@ pub struct Theme {
     pub control: Rgba,
     pub control_hover: Rgba,
     pub control_stroke: Rgba,
-    /// asides' soft blue: the one main action on a page.
+    /// The soft blue: the one main action on a page.
     pub accent: Rgba,
     pub accent_hover: Rgba,
     /// Text and marks on a fill of the accent.
@@ -291,7 +289,7 @@ impl Theme {
     }
 
     /// A status ink that reads on this surface: as it is on dark; on light,
-    /// asides' deeper ones for the three statuses, and any other pulled
+    /// deeper ones for the three statuses, and any other pulled
     /// toward the text colour.
     pub fn ink(&self, hue: Rgba) -> Rgba {
         if self.dark {
@@ -351,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn colours_are_asides_own() {
+    fn colours_are_the_soft_blue_and_warm_grays() {
         assert_eq!(hex(0xc2d6f6, 1.0), Theme::light().accent);
         let c = hex(0x1d1c1a, 0.82);
         assert_eq!(

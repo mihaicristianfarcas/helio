@@ -1,9 +1,8 @@
-//! The app's look, in GPUI: asides' (`asides-overlay`'s `controls.rs`, which
-//! started from this crate). Glass the window blurs what is behind it through,
-//! warm grays in dark mode and white in light mode, one hairline weight, a
-//! glass pill behind what is selected, settings as cards of rows that each
-//! say what they do, colour kept for status, asides' soft blue for the one
-//! main action, and its fade, rise and resize timings. See docs/ui.md.
+//! The app's look, in GPUI: glass the window blurs what is behind it
+//! through, warm grays in dark mode and white in light mode, one hairline
+//! weight, a glass pill behind what is selected, settings as cards of rows
+//! that each say what they do, colour kept for status, a soft blue for the
+//! one main action, and its fade, rise and resize timings. See docs/ui.md.
 
 pub mod chrome;
 pub mod controls;

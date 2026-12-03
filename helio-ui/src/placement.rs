@@ -1,8 +1,7 @@
-//! Where a window was and how big, kept so it opens there again, as asides'
-//! window does (`asides-overlay`'s `window.rs`, `Placement`), and Zed keeps
-//! its workspaces' bounds: GPUI's bounds on the window's display (a frame the
-//! window draws itself not counted), the display's UUID, and whether it was
-//! maximized or full screen.
+//! Where a window was and how big, kept so it opens there again, as Zed
+//! keeps its workspaces' bounds: GPUI's bounds on the window's display (a
+//! frame the window draws itself not counted), the display's UUID, and
+//! whether it was maximized or full screen.
 //!
 //! Opening again: on that display, as big as it was, but no smaller than the
 //! window's least size nor larger than the display; the display gone (or not

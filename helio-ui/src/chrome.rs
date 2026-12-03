@@ -1,4 +1,4 @@
-//! The window's parts, as asides' window has them (`window.rs`): a sidebar
+//! The window's parts: a sidebar
 //! on the glass, its rows on a glass pill that slides to the page picked, a
 //! header over each group and a foot; and pages, a strip along the title bar
 //! over a column that scrolls, with its bar.
@@ -8,7 +8,7 @@
 //! `Theme::reading`).
 //!
 //! The sidebar and a page's side panel are as wide as they were dragged
-//! ([`divider`], asides'): the app keeps the widths, within what it allows.
+//! ([`divider`]): the app keeps the widths, within what it allows.
 //!
 //! The strips along the top are the title bar: where nothing is on them,
 //! they move the window ([`drag_area`]). On Windows the app draws the
@@ -63,7 +63,7 @@ pub fn drag_area() -> Div {
 }
 
 /// How wide the strip a divider is dragged by is, over the line between two
-/// panels (asides').
+/// panels.
 const DIVIDER_GRIP: f32 = 6.0;
 
 /// Which edge of what it is in a divider is measured from.

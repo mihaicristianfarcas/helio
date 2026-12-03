@@ -1,5 +1,5 @@
 //! The app's own settings (General, Hosting, Updates), Moonlight's (video,
-//! audio, input) and the agents' setup, one page each: asides' cards of
+//! audio, input) and the agents' setup, one page each: cards of
 //! labelled rows, each saying what it does. General's Command line row puts
 //! `helio` on the PATH and takes it off (`crate::command`); its Help rows
 //! dispatch the Help menu's actions (`helio_ui::menus`), so Windows and

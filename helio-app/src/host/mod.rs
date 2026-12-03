@@ -515,7 +515,7 @@ impl HostPages {
 // ---------------------------------------------------------------------------
 
 /// A page: the strip along the title bar, then its content in a column,
-/// scrolling with its bar (asides' pages).
+/// scrolling with its bar.
 fn page(
     scroll: &ScrollHandle,
     t: Theme,

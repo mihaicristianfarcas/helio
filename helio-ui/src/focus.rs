@@ -1,4 +1,4 @@
-//! The keyboard, as in asides: Tab reaches whatever can be clicked (a group,
+//! The keyboard: Tab reaches whatever can be clicked (a group,
 //! like a segmented control or a list, is one stop its arrows go through),
 //! and a ring shows what has the keyboard only after a key moved it there; a
 //! click hides it, as in macOS, and a click on a button leaves the keyboard
