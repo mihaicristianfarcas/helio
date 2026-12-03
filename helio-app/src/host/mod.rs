@@ -96,6 +96,8 @@ pub struct HostPages {
 }
 
 const PORT_KEYS: [&str; 3] = ["port", "pairing_port", "api_port"];
+/// How long a host status note banner stays visible.
+const NOTE_FOR: Duration = Duration::from_secs(8);
 
 impl HostPages {
     pub fn new(
@@ -112,7 +114,7 @@ impl HostPages {
         })
         .detach();
         cx.subscribe(&link, |this, _, done: &Done, cx| {
-            this.done(done.clone());
+            this.done(done.clone(), cx);
             cx.notify();
         })
         .detach();
@@ -120,17 +122,9 @@ impl HostPages {
             let link = link.read(cx);
             (link.sender(), link.snap.clone())
         };
-        // A window shows the host: the worker asks it every second.
+        // A window shows the host: the worker asks it every second (which
+        // also ticks a live session's elapsed time).
         let _ = cmds.send(Cmd::Watched(true));
-        cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(300))
-                .await;
-            if this.update_in(cx, |this, _, cx| this.tick(cx)).is_err() {
-                break;
-            }
-        })
-        .detach();
 
         let name = cx.new(|cx| TextField::new(cx).placeholder("This computer's name"));
         cx.subscribe_in(&name, window, |this, f, e, _, cx| {
@@ -285,12 +279,12 @@ impl HostPages {
         self.snap = s;
         if back {
             self.restarting = None;
-            self.note = Some((
+            self.set_note(
                 IconName::CheckCircle,
                 Ink::FRESH,
                 "Helio Host restarted: the change applies.".into(),
-                Instant::now(),
-            ));
+                cx,
+            );
         }
         if first_config {
             self.fill_fields(cx);
@@ -318,16 +312,14 @@ impl HostPages {
         }
     }
 
-    fn done(&mut self, d: Done) {
+    fn done(&mut self, d: Done, cx: &mut Context<Self>) {
         match d {
-            Done::Paired(name) => {
-                self.note = Some((
-                    IconName::CheckCircle,
-                    Ink::FRESH,
-                    format!("Paired with {name}. It can connect now."),
-                    Instant::now(),
-                ))
-            }
+            Done::Paired(name) => self.set_note(
+                IconName::CheckCircle,
+                Ink::FRESH,
+                format!("Paired with {name}. It can connect now."),
+                cx,
+            ),
             Done::PinFailed(id, e) => {
                 self.pin_errors.insert(id, e);
             }
@@ -336,29 +328,31 @@ impl HostPages {
                     self.restarting = Some(self.snap.status.as_ref().map_or(0, |s| s.started_unix));
                 }
             }
-            Done::Failed(e) => {
-                self.note = Some((IconName::Warning, Ink::DANGER, e, Instant::now()))
-            }
+            Done::Failed(e) => self.set_note(IconName::Warning, Ink::DANGER, e, cx),
         }
     }
 
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        if self
-            .note
-            .as_ref()
-            .is_some_and(|n| n.3.elapsed() > Duration::from_secs(8))
-        {
-            self.note = None;
-            cx.notify();
-        }
-        if self
-            .snap
-            .status
-            .as_ref()
-            .is_some_and(|s| s.session.is_some())
-        {
-            cx.notify();
-        }
+    /// Show a note banner for [`NOTE_FOR`], then clear it unless another
+    /// replaced it meanwhile.
+    fn set_note(
+        &mut self,
+        glyph: IconName,
+        tint: gpui::Rgba,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        let at = Instant::now();
+        self.note = Some((glyph, tint, text, at));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.note.as_ref().is_some_and(|n| n.3 == at) {
+                    this.note = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn config(&self) -> Option<&Value> {

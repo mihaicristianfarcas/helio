@@ -274,6 +274,9 @@ pub struct HelioApp {
     /// How wide the panels are, and where the window is, kept for the next
     /// time it opens.
     layout: layout::LayoutState,
+    /// Whether the 1-second clock is running (only while a stream or an agent
+    /// session is open).
+    clock_running: bool,
 }
 
 impl HelioApp {
@@ -286,7 +289,7 @@ impl HelioApp {
     ) -> HelioApp {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         let waker = Waker(tx);
-        // News from the poll, pairing and agent threads.
+        // News from the poll, pairing, stream and agent threads.
         cx.spawn_in(window, async move |this, cx| {
             while rx.next().await.is_some() {
                 while rx.try_recv().is_ok() {}
@@ -296,23 +299,6 @@ impl HelioApp {
                 {
                     break;
                 }
-            }
-        })
-        .detach();
-        // The window's redraw, every quarter second, for what changes with
-        // time and says nothing: "Waking…" and the spinner, elapsed times,
-        // an agent's figures, the demo's timing. A stream's window going
-        // is not looked for here: the stream says so as it goes (its
-        // `on_end`).
-        cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(250))
-                .await;
-            if this
-                .update_in(cx, |this, window, cx| this.tick(window, cx))
-                .is_err()
-            {
-                break;
             }
         })
         .detach();
@@ -328,19 +314,37 @@ impl HelioApp {
             let waker = waker.clone();
             Model::new(move || waker.wake())
         };
+        model.set_foreground(window.is_window_active());
         let dir = helio_client::store::data_dir();
         let (ended_tx, ended_rx) = crossbeam_channel::unbounded();
         let demo = Demo::from_env();
+        if demo.active() {
+            cx.spawn_in(window, async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep = this
+                    .update_in(cx, |this, window, cx| this.demo_tick(window, cx))
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            })
+            .detach();
+        }
         let prefs = Prefs::load(&dir);
         // Hosting turned on or off: This computer's pages come or go.
         cx.observe_in(&hosting, window, |this, _, window, cx| {
             this.follow_hosting(window, cx)
         })
         .detach();
-        // Back in front (from System Settings, a terminal): hosting and the
-        // host may have changed meanwhile.
+        // Foreground/background controls discovery cadence; back in front
+        // (from System Settings, a terminal), hosting and the host may have
+        // changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            let active = window.is_window_active();
+            this.model.set_foreground(active);
+            if active {
                 this.hosting.update(cx, |h, cx| h.refresh(cx));
                 if let Some(host) = &this.host {
                     host.read(cx).refresh();
@@ -390,6 +394,7 @@ impl HelioApp {
             command_change: None,
             command_demo: None,
             layout: layout::LayoutState::new(kept),
+            clock_running: false,
         };
         app.follow_hosting(window, cx);
         app
@@ -512,36 +517,54 @@ impl HelioApp {
         }
     }
 
-    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.model.set_foreground(window.is_window_active());
-        // Keep "Waking…" and the searching spinner honest without input.
-        if self.model.update() || self.agents.is_running() || !self.streams.is_empty() {
-            cx.notify();
+    /// Whether anything in the window counts seconds or samples a live link:
+    /// an open stream or an open agent session. When none is open, no clock
+    /// timer runs.
+    fn needs_clock(&self) -> bool {
+        !self.streams.is_empty() || !self.agents.chats.is_empty()
+    }
+
+    /// Start the 1-second clock while a stream or an agent session is open.
+    /// Stops by itself once none is left.
+    pub fn ensure_clock(&mut self, cx: &mut Context<Self>) {
+        if self.clock_running || !self.needs_clock() {
+            return;
         }
-        // A session's agent that starts or stops waiting for the user, and
-        // its connection's figures, say nothing: look.
-        if self.agents.update() | self.notifications(window, cx) {
-            cx.notify();
+        self.clock_running = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let keep = this
+                .update(cx, |this, cx| this.clock_tick(cx))
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn clock_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.needs_clock() {
+            self.clock_running = false;
+            return false;
+        }
+        let mut redraw = !self.streams.is_empty()
+            || self.agents.is_running()
+            || matches!(self.page, Page::Chat(_));
+        if self.agents.update() {
+            redraw = true;
+            if self.agents.chats.iter().any(|c| !c.notices.is_empty()) {
+                self.waker.wake();
+            }
         }
         let watched: Vec<u64> = self.streams.iter().filter_map(|s| s.chat).collect();
         for c in &mut self.agents.chats {
             c.idle_check(watched.contains(&c.id));
         }
-        match self.streams.first().map(|s| (s.id, s.since)) {
-            None => self.run_demo(window, cx),
-            Some((id, since)) => {
-                if self.demo.runs_during_stream() {
-                    self.run_demo(window, cx);
-                }
-                if let Some(after) = self.demo.stop_after {
-                    if since.elapsed() >= after {
-                        self.demo.stop_after = None;
-                        tracing::info!("demo: ending the stream");
-                        self.stream_ended(id, None, window, cx);
-                    }
-                }
-            }
+        if redraw {
+            cx.notify();
         }
+        true
     }
 
     /// Show what sessions not on screen have to say, withdraw requests that
@@ -618,12 +641,27 @@ impl HelioApp {
     pub fn wake(&mut self, item: &Item, cx: &mut Context<Self>) {
         self.menu = None;
         tracing::info!(host = item.name, "waking the host");
-        if let Err(e) = self.model.wake(item) {
-            tracing::warn!(host = item.name, error = e, "wake failed");
-            self.alert = Some(Alert {
-                title: "Cannot wake the host".into(),
-                message: e,
-            });
+        match self.model.wake(item) {
+            Ok(()) => {
+                // Drop "Waking…" once the window expires if the host did not
+                // answer first (no polling timer).
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(crate::model::WAKE_FOR).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.model.update() {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            Err(e) => {
+                tracing::warn!(host = item.name, error = e, "wake failed");
+                self.alert = Some(Alert {
+                    title: "Cannot wake the host".into(),
+                    message: e,
+                });
+            }
         }
         cx.notify();
     }
@@ -723,15 +761,18 @@ impl HelioApp {
         self.next_stream += 1;
         tracing::info!(host, chat, "logging in to the agent's desktop");
         match session::start(&key, &request, self.on_end(id)) {
-            Ok(session) => self.streams.push(StreamSession {
-                id,
-                host,
-                session,
-                since: Instant::now(),
-                chat: Some(chat),
-                mode: (width, height, 30),
-                fullscreen: false,
-            }),
+            Ok(session) => {
+                self.streams.push(StreamSession {
+                    id,
+                    host,
+                    session,
+                    since: Instant::now(),
+                    chat: Some(chat),
+                    mode: (width, height, 30),
+                    fullscreen: false,
+                });
+                self.ensure_clock(cx);
+            }
             Err(e) => {
                 tracing::warn!(host, error = e, "could not log in to the agent's desktop");
                 self.alert = Some(Alert {
@@ -824,6 +865,7 @@ impl HelioApp {
                     mode: (request.width, request.height, request.fps),
                     fullscreen: request.fullscreen,
                 });
+                self.ensure_clock(cx);
             }
             Err(e) => {
                 tracing::warn!(host = item.name, error = e, "stream not started");

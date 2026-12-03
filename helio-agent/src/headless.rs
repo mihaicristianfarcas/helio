@@ -57,6 +57,8 @@ struct Seen {
     warning: Option<String>,
     /// What the agent may do on the host (`permission::*`; 0: not said).
     permissions: u16,
+    /// Called when `agent` or `ended` changes (wakes a UI without polling).
+    on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub struct HeadlessSession {
@@ -133,23 +135,36 @@ impl HeadlessSession {
         let events: helio_client::stream::EventSink = {
             let seen = seen.clone();
             Arc::new(move |ev| {
-                let (lock, cond) = &*seen;
-                let mut s = lock.lock();
-                match ev {
-                    Event::Started(ack) => {
-                        s.ack = Some(ack);
-                        // "Starting the video…" is over.
-                        s.status = None;
+                let notify = {
+                    let (lock, cond) = &*seen;
+                    let mut s = lock.lock();
+                    let mut state_changed = false;
+                    match ev {
+                        Event::Started(ack) => {
+                            s.ack = Some(ack);
+                            // "Starting the video…" is over.
+                            s.status = None;
+                        }
+                        Event::Agent(a) => {
+                            s.agent = Some(a);
+                            state_changed = true;
+                        }
+                        Event::Permissions(p) => s.permissions = p,
+                        Event::Ended { reason, error } => {
+                            s.ended = Some((reason, error));
+                            state_changed = true;
+                        }
+                        Event::Status(t) => s.status = Some(t),
+                        Event::Notice(t) => s.status = t,
+                        Event::Warning(t) => s.warning = t,
+                        Event::Rumble { .. } => {}
                     }
-                    Event::Agent(a) => s.agent = Some(a),
-                    Event::Permissions(p) => s.permissions = p,
-                    Event::Ended { reason, error } => s.ended = Some((reason, error)),
-                    Event::Status(t) => s.status = Some(t),
-                    Event::Notice(t) => s.status = t,
-                    Event::Warning(t) => s.warning = t,
-                    Event::Rumble { .. } => {}
+                    cond.notify_all();
+                    state_changed.then(|| s.on_change.clone()).flatten()
+                };
+                if let Some(cb) = notify {
+                    cb();
                 }
-                cond.notify_all();
             })
         };
         let settings = StreamSettings {
@@ -253,6 +268,11 @@ impl HeadlessSession {
     /// Who drives, as the host last said (None: it has not said).
     pub fn agent_state(&self) -> Option<AgentState> {
         self.seen.0.lock().agent
+    }
+
+    /// Hear when the host's agent state changes or the session ends.
+    pub fn observe_state(&self, observer: Arc<dyn Fn() + Send + Sync>) {
+        self.seen.0.lock().on_change = Some(observer);
     }
 
     /// What the agent may do on the host, as it last said (None: it has

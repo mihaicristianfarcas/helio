@@ -254,6 +254,8 @@ impl Chat {
             on_action,
             on_plan,
         )?;
+        let state_waker = waker.clone();
+        conversation.observe_state(Arc::new(move || state_waker.wake()));
         let chat = Chat::new(
             id,
             host,
@@ -473,24 +475,31 @@ impl Chat {
                 changed = true;
             }
         }
-        // The connection, once a second: the session card.
-        if self.link_looked.elapsed() >= Duration::from_secs(1) {
-            self.link_looked = Instant::now();
-            if let Some(now) = self
-                .conversation
-                .as_ref()
-                .and_then(Conversation::link_status)
-            {
-                let key = |l: &Option<LinkStatus>| {
-                    l.map(|l| {
-                        (
-                            (l.rtt_ms * 2.0).round() as i32,
-                            (l.loss_pct * 10.0).round() as i32,
-                            l.agent.map(|a| (a.flags, a.watchers)),
-                        )
-                    })
-                };
-                if key(&now) != key(&self.link) {
+        // Connection state and agent flags take effect at once (woken by
+        // `observe_state`); RTT and loss figures redraw at most once a second.
+        if let Some(now) = self
+            .conversation
+            .as_ref()
+            .and_then(Conversation::link_status)
+        {
+            let due = self.link_looked.elapsed() >= Duration::from_secs(1);
+            let agent_key =
+                |l: &Option<LinkStatus>| l.and_then(|l| l.agent.map(|a| (a.flags, a.watchers)));
+            let stats_key = |l: &Option<LinkStatus>| {
+                l.map(|l| {
+                    (
+                        (l.rtt_ms * 2.0).round() as i32,
+                        (l.loss_pct * 10.0).round() as i32,
+                    )
+                })
+            };
+            if now.is_none() != self.link.is_none() || agent_key(&now) != agent_key(&self.link) {
+                self.link = now;
+                self.link_looked = Instant::now();
+                changed = true;
+            } else if due {
+                self.link_looked = Instant::now();
+                if stats_key(&now) != stats_key(&self.link) {
                     changed = true;
                 }
                 self.link = now;

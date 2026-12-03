@@ -321,6 +321,10 @@ pub struct LinkStatus {
 /// answers a secure screen), before the agent gives up and reports.
 pub const HOLD_WAIT: Duration = Duration::from_secs(15 * 60);
 
+/// Called when the connection ends, the host's agent state changes, or an
+/// action starts or stops waiting for a person.
+pub type StateObserver = Arc<dyn Fn() + Send + Sync>;
+
 /// What others see of an action that waits for a person, and how they end
 /// the wait: shared with the run, which does not count the time waited
 /// against its minutes, and with the session, whose Stop and End Session
@@ -335,6 +339,7 @@ struct WaitsInner {
     /// Waited for people this turn.
     waited_ms: AtomicU64,
     waiting: AtomicBool,
+    on_change: parking_lot::Mutex<Option<StateObserver>>,
 }
 
 impl Waits {
@@ -361,6 +366,20 @@ impl Waits {
     /// Whether an action waits for a person right now.
     pub fn waiting(&self) -> bool {
         self.0.waiting.load(Ordering::Acquire)
+    }
+
+    /// Hear when `waiting()` changes.
+    pub fn observe(&self, observer: StateObserver) {
+        *self.0.on_change.lock() = Some(observer);
+    }
+
+    fn set_waiting(&self, waiting: bool) {
+        if self.0.waiting.swap(waiting, Ordering::AcqRel) != waiting {
+            let cb = self.0.on_change.lock().clone();
+            if let Some(cb) = cb {
+                cb();
+            }
+        }
     }
 }
 
@@ -443,6 +462,7 @@ pub struct Computer {
     /// Set when the last action waited for a person instead of being done.
     held_last: Option<Duration>,
     plan_observer: Option<PlanObserver>,
+    state_observer: Option<StateObserver>,
     /// What the person said this turn about the model seeing each kind of
     /// personal information (see `judge::showing`).
     shown: BTreeMap<Personal, bool>,
@@ -477,6 +497,7 @@ impl Computer {
             waits: Waits::default(),
             held_last: None,
             plan_observer: None,
+            state_observer: None,
             shown: BTreeMap::new(),
         }
     }
@@ -484,6 +505,16 @@ impl Computer {
     /// Hear the plans the model shares.
     pub fn observe_plan(&mut self, observer: PlanObserver) {
         self.plan_observer = Some(observer);
+    }
+
+    /// Hear when the connection ends, the host's agent state changes, or an
+    /// action starts or stops waiting for a person.
+    pub fn observe_state(&mut self, observer: StateObserver) {
+        self.waits.observe(observer.clone());
+        if let Some(s) = &self.session {
+            s.observe_state(observer.clone());
+        }
+        self.state_observer = Some(observer);
     }
 
     /// The model's plan, for the person watching.
@@ -522,6 +553,9 @@ impl Computer {
 
     /// Share the run's `Waits`.
     pub fn set_waits(&mut self, waits: Waits) {
+        if let Some(obs) = &self.state_observer {
+            waits.observe(obs.clone());
+        }
         self.waits = waits;
     }
 
@@ -702,6 +736,9 @@ impl Computer {
         tracing::info!(host, width = opts.width, height = opts.height, "connecting");
         let session =
             HeadlessSession::connect(&self.config.data_dir, &host, &opts, Duration::from_secs(45))?;
+        if let Some(obs) = &self.state_observer {
+            session.observe_state(obs.clone());
+        }
         let (w, h) = session.size();
         let os = match session.host_os {
             helio_proto::control::host::MACOS => "macOS",
@@ -1209,7 +1246,7 @@ impl Computer {
         );
         let started = Instant::now();
         let generation = self.waits.generation();
-        self.waits.0.waiting.store(true, Ordering::Release);
+        self.waits.set_waiting(true);
         let first = state;
         let outcome = loop {
             let Some(s) = self.session.as_ref() else {
@@ -1247,7 +1284,7 @@ impl Computer {
                 _ => break Ok(()),
             }
         };
-        self.waits.0.waiting.store(false, Ordering::Release);
+        self.waits.set_waiting(false);
         let waited = started.elapsed();
         self.count_waited(waited);
         outcome?;
@@ -2000,5 +2037,25 @@ mod tests {
             c.screened(outcome()).unwrap().shot.unwrap().png,
             screen.png()
         );
+    }
+
+    #[test]
+    fn waits_observer_fires_only_when_waiting_changes() {
+        let waits = Waits::default();
+        let hits = Arc::new(AtomicU64::new(0));
+        let seen = hits.clone();
+        waits.observe(Arc::new(move || {
+            seen.fetch_add(1, Ordering::AcqRel);
+        }));
+        waits.set_waiting(false);
+        assert_eq!(hits.load(Ordering::Acquire), 0);
+        waits.set_waiting(true);
+        assert!(waits.waiting());
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+        waits.set_waiting(true);
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+        waits.set_waiting(false);
+        assert!(!waits.waiting());
+        assert_eq!(hits.load(Ordering::Acquire), 2);
     }
 }
