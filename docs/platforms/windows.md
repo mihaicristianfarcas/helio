@@ -151,7 +151,8 @@ with it (the app listens for `TaskbarCreated`).
   settings keep them — the host's own monitors are turned
   off, so the virtual display is the whole desktop and windows and games
   open where the client can see them (Sunshine's "deactivate other
-  displays", Apollo's default). That arrangement is saved in Windows'
+  displays"; Apollo leaves them active beside its virtual display until
+  Windows is told otherwise). That arrangement is saved in Windows'
   display database, as Sunshine saves it: Windows keeps one arrangement per
   set of connected monitors, and the set with the virtual display in it
   exists only during a session, so a game that makes Windows apply its

@@ -135,7 +135,7 @@ Each platform's page has the detail, with its measurements:
 
 | | Verified | Not verified |
 |---|---|---|
-| macOS client | A 14" MacBook Pro with an M4 Pro, on macOS 26: the figures in [benchmarks.md](benchmarks.md), HDR and 4:4:4 from a Windows host | macOS 14 and 15; Intel Macs; a 59.94 Hz display |
+| macOS client | A 14" MacBook Pro with an M4 Pro, on macOS 26 and 27: the figures in [benchmarks.md](benchmarks.md), HDR and 4:4:4 from a Windows host | macOS 14 and 15; Intel Macs; a 59.94 Hz display |
 | macOS host | The same Mac, client and host on one machine: loss recovery, restarts, HDR, 5.1 and 7.1 through BlackHole 16ch | macOS 14 and 15; Intel Macs |
 | Windows host | Windows 11 25H2 with an RTX 3070 Ti and SudoVDA: the same figures, long sessions under injected loss, controllers, Wake-on-LAN. Without NVENC or SudoVDA: a still desktop at 1024x768 in an Arm virtual machine. Installing and removing the drivers: on GitHub's x64 runner | Windows 10; AV1 encoding (that GPU has none); a real AMD or Intel GPU; motion at a full frame rate in software |
 | Windows client | Streaming the same PC, on Windows 11 25H2 | Windows 10; keyboard, mouse and controllers streaming another machine; on-glass timing on a real monitor |
