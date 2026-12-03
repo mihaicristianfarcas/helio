@@ -1,24 +1,26 @@
 ---
-//! Why Helio over Moonlight, in the 0.10.0 benchmarks' figures (lib/facts.ts,
-//! docs/benchmarks.md): four numbers, each with Moonlight's beside it and
-//! the mode it was taken at: frames shown, frames shown while the link
-//! narrows, a stream's start, and a click in a game. The conditions sit
-//! under the card, and every figure links to the page that measured it.
-//! Under them, six more from the same page: loss, an hour, coming back, the
-//! client's CPU and memory, and the rest of the figures.
+//! How Helio measures and compares against Moonlight + Sunshine and
+//! Moonlight + Apollo (lib/facts.ts, docs/benchmarks.md, docs/parity.md),
+//! and what the public beta supports today (README.md).
+//!
+//! One chapter made of two full-screen halves of matching visual weight:
+//! measured figures on the first screen (four headline tiles and six
+//! supporting points), and the seven-row capability comparison with three
+//! public-beta realities on the second. Shown above Install so visitors on
+//! phones and tablets, where Install is hidden, still see what Helio runs on.
 import Point from './Point.astro';
-import Section from './Section.astro';
 import {
   CLICK,
   CLIENT_CPU,
-  FRAMES,
-  HOUR,
   LOSS,
   MEMORY,
   NARROWING,
+  NARROWING_FREEZES,
+  NARROWING_MBPS,
   RETURN,
   SETUP,
   START,
+  UNRECORDED_FRAMES,
   type Versus,
 } from '../lib/facts';
 
@@ -29,11 +31,12 @@ const theirs = (v: Versus, show: (n: number) => string) => {
   return show(low) === show(high) ? show(low) : `${show(low).replace(/[^\d.]+$/, '')}–${show(high)}`;
 };
 const click = CLICK.find((c) => c.mode === '1440p at 120 fps')!;
+
 const tiles = [
   {
-    figure: pct(FRAMES.helio),
-    what: 'of the host’s frames reach your screen',
-    moonlight: theirs(FRAMES, pct),
+    figure: pct(CLIENT_CPU.helio),
+    what: 'of one CPU core on the client, with PQ WireGuard on',
+    moonlight: theirs(CLIENT_CPU, pct),
     mode: '1440p at 120 fps',
   },
   {
@@ -52,55 +55,193 @@ const tiles = [
     figure: `${click.helio.toFixed(1)} ms`,
     what: 'from a click in a game to your screen',
     moonlight: theirs(click, (n) => `${n.toFixed(1)} ms`),
-    mode: '1440p at 120 fps',
+    mode: '1440p at 120 fps, incl. ~13 ms probe',
+  },
+];
+
+const rows = [
+  {
+    feature: 'App & setup',
+    helio: 'One native Rust app (client + host)',
+    sunshine: 'Two apps + browser web UI',
+    apollo: 'Two apps + browser web UI',
+  },
+  {
+    feature: 'Encryption',
+    helio: 'Always-on PQ WireGuard (ML-KEM-768)',
+    sunshine: 'Optional AES-GCM',
+    apollo: 'Optional AES-GCM',
+  },
+  {
+    feature: 'Outside your LAN',
+    helio: 'Built-in DHT hole punching, no ports',
+    sunshine: 'Port forwarding, UPnP or VPN',
+    apollo: 'Port forwarding, UPnP or VPN',
+  },
+  {
+    feature: 'Virtual display',
+    helio: 'Windows, macOS (HDR), Linux (GNOME/KDE)',
+    sunshine: 'Physical display only',
+    apollo: 'Windows only',
+  },
+  {
+    feature: 'Clipboard',
+    helio: 'Both ways: text, images, files & folders',
+    sunshine: 'Paste shortcut only',
+    apollo: 'Text on request (Artemis)',
+  },
+  {
+    feature: 'AI agents',
+    helio: 'Built in + MCP, host-enforced rules',
+    sunshine: 'Not built',
+    apollo: 'Not built',
+  },
+  {
+    feature: 'Mobile & TV clients',
+    helio: 'Desktop only (macOS, Windows, Linux)',
+    sunshine: 'Phones, tablets, TVs & desktops',
+    apollo: 'Phones, tablets, TVs & desktops',
   },
 ];
 ---
 
-<Section id="latency" lead="Smoother than Moonlight, and as fast." rest="Side by side, on the same two computers.">
-  <div slot="cards" class="board">
-    {
-      tiles.map((t) => (
-        <div class="tile">
-          <p class="figure num">{t.figure}</p>
-          <p class="what">{t.what}</p>
-          <p class="theirs num">Moonlight: {t.moonlight}</p>
-          <p class="mode">{t.mode}</p>
-        </div>
-      ))
-    }
+<section class="compare" id="latency" aria-labelledby="latency-title">
+  <div class="half">
+    <div class="wrap">
+      <h2 class="statement" id="latency-title">
+        Lighter than Moonlight, and just as fast.
+        <span class="rest">How Helio measures and compares against Moonlight, Sunshine and Apollo.</span>
+      </h2>
+      <div class="board">
+        {
+          tiles.map((t) => (
+            <div class="tile">
+              <p class="figure num">{t.figure}</p>
+              <p class="what">{t.what}</p>
+              <p class="theirs num">Moonlight: {t.moonlight}</p>
+              <p class="mode">{t.mode}</p>
+            </div>
+          ))
+        }
+      </div>
+      <p class="setup">
+        {SETUP} <a href={`${base}docs/benchmarks/`}>Every figure, and how it was taken</a>
+      </p>
+      <ul class="points">
+        <Point icon="wifi-off" title={`${pct(LOSS.helio)} with 5% of packets lost`}>
+          Adaptive FEC rebuilds what a bad link drops at 1440p120; Moonlight stays at its {theirs(LOSS, pct)} recorded
+          baseline.
+        </Point>
+        <Point icon="bolt" title={`${Math.round(NARROWING_MBPS.helio)} Mbit/s when the link narrows`}>
+          Adapts to a 20 Mbit/s bottleneck over a 40 s read ({NARROWING_FREEZES.helio} freezes/min); Moonlight keeps
+          sending {theirs(NARROWING_MBPS, (n) => `${Math.round(n)} Mbit/s`)} ({theirs(NARROWING_FREEZES, (n) => `${n}`)}{' '}
+          freezes/min).
+        </Point>
+        <Point icon="return" title={`${RETURN.helio.toFixed(1)} s to come back`}>
+          Back within a minute, a Windows host still has your display ready; Moonlight{' '}
+          {theirs(RETURN, (n) => `${n.toFixed(1)} s`)} each time.
+        </Point>
+        <Point icon="clock" title={`${pct(UNRECORDED_FRAMES.helio)} of frames, unrecorded`}>
+          Helio and Moonlight + Sunshine both deliver ~100% at 1440p120 without recording; Apollo’s default
+          multi-monitor layout drops to 88–92%.
+        </Point>
+        <Point icon="laptop" title={`${MEMORY.helio} MB, an hour in`}>
+          The client’s memory after 60 minutes, as in its first minute; Moonlight’s{' '}
+          {theirs(MEMORY, (n) => `${n} MB`)}.
+        </Point>
+        <Point icon="chart-bar" title="Every figure, with its conditions">
+          Interleaved runs, bad links, hour-long streams and what was not measured, in the
+          <a href={`${base}docs/benchmarks/`}>benchmarks</a>.
+        </Point>
+      </ul>
+    </div>
   </div>
-  <p class="setup">
-    {SETUP} <a href={`${base}docs/benchmarks/`}>Every figure, and how it was taken</a>
-  </p>
-  <Point slot="points" icon="wifi-off" title={`${pct(LOSS.helio)} with 5% of packets lost`}>
-    Helio rebuilds what a bad link drops; Moonlight shows {theirs(LOSS, pct)} of the frames.
-  </Point>
-  <Point slot="points" icon="clock" title={`${pct(HOUR.helio)} over an hour`}>
-    Frames shown, minute after minute, at 1440p and 120 fps; Moonlight {theirs(HOUR, pct)}.
-  </Point>
-  <Point slot="points" icon="return" title={`${RETURN.helio.toFixed(1)} s to come back`}>
-    Back within a minute, a Windows host still has your display ready; Moonlight {theirs(RETURN, (n) => `${n.toFixed(1)} s`)}
-    each time.
-  </Point>
-  <Point slot="points" icon="bolt" title={`${pct(CLIENT_CPU.helio)} of a core`}>
-    The client’s CPU at 1440p and 120 fps; Moonlight {theirs(CLIENT_CPU, pct)}.
-  </Point>
-  <Point slot="points" icon="laptop" title={`${MEMORY.helio} MB, an hour in`}>
-    The client’s memory, as in its first minute; Moonlight’s {theirs(MEMORY, (n) => `${n} MB`)}.
-  </Point>
-  <Point slot="points" icon="chart-bar" title="Every figure, with its conditions">
-    Every mode from 1080p to 4K, bad links and hour-long streams, in the
-    <a href={`${base}docs/benchmarks/`}>benchmarks</a>.
-  </Point>
-</Section>
+
+  <div class="half">
+    <div class="wrap">
+      <h3 class="statement">
+        Feature by feature. <span class="rest">What you gain, and what is not built yet.</span>
+      </h3>
+      <div class="sheet">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" class="col-feature"><span class="sr">Area</span></th>
+              <th scope="col" class="col-helio">Helio</th>
+              <th scope="col">Moonlight + Sunshine</th>
+              <th scope="col">Moonlight + Apollo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              rows.map((r) => (
+                <tr>
+                  <th scope="row">{r.feature}</th>
+                  <td class="helio" data-stack="Helio">
+                    {r.helio}
+                  </td>
+                  <td data-stack="Sunshine">{r.sunshine}</td>
+                  <td data-stack="Apollo">{r.apollo}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="setup">
+        Checked against Sunshine’s and Apollo’s current source.{' '}
+        <a href={`${base}docs/parity/`}>Full feature-by-feature parity</a>
+      </p>
+      <ul class="points points-3">
+        <Point icon="monitor" title="Desktop only">
+          macOS 14+, Windows 10/11 and Linux (Ubuntu 24.04 x86_64 builds, or from source). No phone, tablet or TV
+          clients.
+        </Point>
+        <Point icon="warning" title="Host hardware limits">
+          Windows hardware encode needs NVIDIA (NVENC); other GPUs encode H.264 in software. Gamepads work on Windows
+          hosts only.
+        </Point>
+        <Point icon="shield" title="GPL-3.0, Rust, no telemetry">
+          Built from scratch in Rust with GPUI (no Electron), under the GPL-3.0. No account, no relay server and no
+          tracking.
+        </Point>
+      </ul>
+    </div>
+  </div>
+</section>
 
 <style>
+  .half {
+    padding-block: var(--gap-section);
+  }
+
+  .half:first-child {
+    padding-bottom: clamp(56px, 8vw, 80px);
+  }
+
+  .half + .half {
+    padding-top: 0;
+  }
+
+  /* Each half takes one screen under the header, vertically centered, matching
+     every other section's cadence. */
+  @media (min-width: 861px) and (min-height: 560px) {
+    .half,
+    .half:first-child,
+    .half + .half {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: calc(100svh - var(--nav-height, var(--nav)));
+      padding-block: clamp(24px, 4vh, 48px);
+    }
+  }
+
   /* One card of four figures, split by rules. */
   .board {
     display: grid;
-    grid-column: 1 / -1;
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-top: var(--gap-head);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--card);
@@ -110,7 +251,7 @@ const tiles = [
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: clamp(20px, 3vh, 32px) 28px;
+    padding: clamp(20px, 3vh, 32px) clamp(18px, 2vw, 28px);
   }
 
   .tile + .tile {
@@ -145,6 +286,73 @@ const tiles = [
     font-size: 0.8125rem;
   }
 
+  .sheet {
+    margin-top: var(--gap-head);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+    overflow: hidden;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  thead th {
+    padding: 15px 24px;
+    border-bottom: 1px solid var(--line);
+    color: var(--text-3);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  thead .col-helio {
+    color: var(--text);
+  }
+
+  tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+
+  tbody th,
+  tbody td {
+    padding: 15px 24px;
+    vertical-align: top;
+  }
+
+  tbody th {
+    width: 21%;
+    color: var(--text-2);
+    font-weight: 500;
+  }
+
+  tbody td {
+    width: 25%;
+    color: var(--text-2);
+  }
+
+  tbody .helio,
+  thead .col-helio {
+    width: 29%;
+    background: rgb(var(--sky-rgb) / 0.03);
+  }
+
+  tbody .helio {
+    color: var(--text);
+  }
+
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
   .setup {
     max-width: 60rem;
     margin-top: 14px;
@@ -153,8 +361,29 @@ const tiles = [
     line-height: 1.6;
   }
 
-  /* A screen under 760 px tall (a 1280x720 window) holds the section with
-     its six points only with the tiles a little tighter. */
+  .points {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(20px, 3vh, 32px) 32px;
+    margin: min(48px, 5vh) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Tighten the 4-column table on landscape tablets (1024–1140 px wide). */
+  @media (min-width: 861px) and (max-width: 1140px) {
+    table {
+      font-size: 0.875rem;
+    }
+
+    thead th,
+    tbody th,
+    tbody td {
+      padding: 12px 16px;
+    }
+  }
+
+  /* Keep both halves inside one 1280x720 laptop or landscape iPad screen. */
   @media (min-width: 861px) and (max-height: 760px) {
     .tile {
       padding-block: 16px;
@@ -164,12 +393,23 @@ const tiles = [
       padding-top: 12px;
     }
 
+    thead th,
+    tbody th,
+    tbody td {
+      padding-block: 9px;
+    }
+
     .setup {
       margin-top: 10px;
     }
+
+    .points {
+      margin-top: 24px;
+      gap: 16px 24px;
+    }
   }
 
-  @media (max-width: 1000px) {
+  @media (max-width: 1080px) {
     .board {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -180,6 +420,101 @@ const tiles = [
 
     .tile:nth-child(n + 3) {
       border-top: 1px solid var(--line);
+    }
+  }
+
+  @media (max-width: 860px) {
+    .points {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px 28px;
+    }
+
+    .points-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px 20px;
+    }
+
+    /* On a phone or narrow window, stack each row as a clean 2-column
+       key/value block so nothing scrolls sideways or wraps raggedly. */
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    tbody,
+    tbody tr,
+    tbody th {
+      display: block;
+      width: auto;
+    }
+
+    tbody tr {
+      padding: 18px 22px;
+    }
+
+    tbody th {
+      padding: 0 0 10px;
+      color: var(--text);
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    tbody td,
+    tbody .helio {
+      display: grid;
+      grid-template-columns: 6.25rem minmax(0, 1fr);
+      column-gap: 14px;
+      align-items: baseline;
+      width: auto;
+      padding: 5px 10px;
+      margin-inline: -10px;
+      background: transparent;
+      font-size: 0.875rem;
+      line-height: 1.45;
+    }
+
+    tbody .helio {
+      margin-bottom: 4px;
+      padding-block: 8px;
+      border-radius: var(--radius-sm);
+      background: rgb(var(--sky-rgb) / 0.055);
+      color: var(--text);
+    }
+
+    tbody td::before {
+      content: attr(data-stack);
+      color: var(--text-3);
+      font-size: 0.8125rem;
+      font-weight: 500;
+    }
+
+    tbody .helio::before {
+      color: var(--sky-4);
+    }
+  }
+
+  @media (max-width: 699px) {
+    .points-3 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 600px) {
+    .points {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    tbody tr {
+      padding: 16px 18px;
+    }
+
+    tbody td,
+    tbody .helio {
+      grid-template-columns: 5.25rem minmax(0, 1fr);
+      column-gap: 12px;
     }
   }
 
