@@ -69,7 +69,7 @@ struct IdentityFile {
 
 impl Identity {
     pub fn generate() -> Identity {
-        let x25519 = StaticSecret::random_from_rng(rand_core::OsRng);
+        let x25519 = StaticSecret::random();
         let mut seed = [0u8; MLKEM768_SEED_SIZE];
         rand_core::OsRng.fill_bytes(&mut seed);
         Identity::from_parts(x25519, seed)
