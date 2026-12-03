@@ -79,9 +79,9 @@ impl HostPages {
                     .px(px(14.0))
                     .py(px(12.0))
                     .rounded(px(Radius::CARD))
-                    .bg(t.primary.alpha(0.04))
+                    .bg(t.card)
                     .border_1()
-                    .border_color(t.hairline)
+                    .border_color(t.card_stroke)
                     .child(icon(IconName::Pause, 16.0, t.secondary))
                     .child(label_stack(
                         format!("{} is stopped", c.name),
@@ -207,7 +207,7 @@ impl HostPages {
                                 div()
                                     .size(px(34.0))
                                     .rounded(px(Radius::CARD))
-                                    .bg(t.primary.alpha(0.06))
+                                    .bg(t.control_hover)
                                     .flex()
                                     .items_center()
                                     .justify_center()

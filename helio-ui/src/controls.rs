@@ -428,7 +428,7 @@ impl RenderOnce for Segmented {
             .p(px(2.0))
             .gap(px(2.0))
             .rounded(px(Radius::ROW))
-            .bg(t.primary.opacity(0.06))
+            .bg(t.control_hover)
             .child(glide.layer(
                 Some(self.selected),
                 t.selected,
@@ -1192,7 +1192,7 @@ pub fn tile(name: IconName, t: Theme) -> Div {
         .flex_none()
         .size(px(28.0))
         .rounded(px(Radius::ROW))
-        .bg(t.primary.opacity(0.06))
+        .bg(t.control_hover)
         .flex()
         .items_center()
         .justify_center()

@@ -149,14 +149,16 @@ pub struct Theme {
     /// The glass pill behind a selected row or segment.
     pub selected: Rgba,
     pub selected_stroke: Rgba,
-    /// A quiet button. Near solid: on glass, translucent controls disappear
-    /// over a light desktop.
+    /// A field or a quiet button (text, choices, steppers, keys): the cards'
+    /// own fill and outline, so a control on a card and one beside it look
+    /// alike (asides'). Near solid: on glass, translucent controls disappear
+    /// over a light desktop. `control_hover` is one step on, solid: hovered,
+    /// and what is set in a surface (a segmented control's track, a switch
+    /// turned off, an icon's square, a picture's well), one shade on the
+    /// window and on a card.
     pub control: Rgba,
     pub control_hover: Rgba,
     pub control_stroke: Rgba,
-    /// Text fields: a control's surface.
-    pub field: Rgba,
-    pub field_stroke: Rgba,
     /// asides' soft blue: the one main action on a page.
     pub accent: Rgba,
     pub accent_hover: Rgba,
@@ -193,11 +195,9 @@ impl Theme {
             pressed: white(0.10),
             selected: white(0.10),
             selected_stroke: white(0.09),
-            control: hex(0x3a3836, 0.92),
-            control_hover: hex(0x45423f, 0.95),
-            control_stroke: white(0.12),
-            field: hex(0x3a3836, 0.92),
-            field_stroke: white(0.12),
+            control: hex(0x2a2826, 0.94),
+            control_hover: hex(0x33312f, 0.96),
+            control_stroke: white(0.10),
             accent: hex(ACCENT, 1.0),
             accent_hover: hex(ACCENT_LIGHT, 1.0),
             on_accent: hex(ACCENT_INK, 1.0),
@@ -230,10 +230,8 @@ impl Theme {
             selected: hex(0xffffff, 0.92),
             selected_stroke: black(0.09),
             control: hex(0xffffff, 0.94),
-            control_hover: hex(0xffffff, 1.0),
-            control_stroke: black(0.12),
-            field: hex(0xffffff, 0.94),
-            field_stroke: black(0.12),
+            control_hover: hex(0xf1f0ee, 0.97),
+            control_stroke: black(0.10),
             accent: hex(ACCENT, 1.0),
             accent_hover: hex(ACCENT_LIGHT, 1.0),
             on_accent: hex(ACCENT_INK, 1.0),
@@ -324,6 +322,15 @@ mod tests {
         assert!(glass.background.a < 1.0 && solid.background.a == 1.0);
         assert_eq!(solid.sidebar.alpha(glass.sidebar.a), glass.sidebar);
         assert!(!solid.glass);
+    }
+
+    #[test]
+    fn controls_take_the_cards_grays_and_one_solid_step_above() {
+        for t in [Theme::dark(), Theme::light()] {
+            assert_eq!(t.control, t.card);
+            assert!(t.control_hover.a > 0.95, "solid: one shade on any surface");
+            assert_ne!(t.control_hover, t.control, "hovered, a control changes");
+        }
     }
 
     #[test]

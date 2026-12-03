@@ -54,7 +54,7 @@ impl HelioApp {
                     .items_center()
                     .gap(px(10.0))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.primary.alpha(0.025)))
+                    .hover(|s| s.bg(t.hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agents.settings.provider = p;
                         this.agents.settings.model = p.models()[0].to_string();

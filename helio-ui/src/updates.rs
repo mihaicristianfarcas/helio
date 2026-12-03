@@ -221,7 +221,7 @@ fn installing(app: &UpdateApp, status: &Status, install: &Install, t: Theme) -> 
                     .w_full()
                     .h(px(4.0))
                     .rounded(px(2.0))
-                    .bg(t.primary.alpha(0.08))
+                    .bg(t.control_hover)
                     .child(
                         div()
                             .h_full()
@@ -357,9 +357,9 @@ pub fn sheet_body(
                     .items_center()
                     .gap(px(8.0))
                     .rounded(px(Radius::CONTROL))
-                    .bg(t.primary.alpha(0.05))
+                    .bg(t.control)
                     .border_1()
-                    .border_color(t.card_stroke)
+                    .border_color(t.control_stroke)
                     .child(
                         div()
                             .flex_1()
