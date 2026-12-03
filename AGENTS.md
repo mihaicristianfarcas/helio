@@ -109,7 +109,7 @@ run on macOS, Windows and Linux, over shared libraries (`helio-*`).
 
 ### The UI
 
-- The window uses GPUI through `helio-ui`, in asides' look: its controls,
+- The window uses GPUI through `helio-ui`: its controls,
   theme tokens (`Theme`, `Ink`, `Type`, `Metrics`, `Radius`) and motion
   (`FADE`, `RESIZE`, `ease`, `Glide`), never raw colours, sizes or timings.
   No GPUI shadows on glass, and nothing of this on the stream's window.

@@ -467,7 +467,7 @@ streams with a recording running, through CleanShot X: 39 of 60 and 40 of
 Measured 2026-10-28 with `mac-present` (frames handed over on time), on the
 MacBook's built-in 120 Hz display at 3600x2338, V-Sync on, 10 s runs.
 Before is Helio with Helio Host's window still an app of its own; after is the one
-app, in asides' glass. The stream's code (`helio-client`, `helio-decode`,
+app, with its glass window. The stream's code (`helio-client`, `helio-decode`,
 `helio-proto`) and its dependencies' versions are the same in both, so
 this checks that nothing new reaches the stream: "glass window beside it"
 is Helio's main window open on a settings page next to the stream's.
