@@ -140,8 +140,11 @@ end that strip, and on Linux the system's title bar is above it.
   **Input**, **Agent setup**, **Hosting** (the switch, what it needs, This
   computer a click away) and **Updates** ([usage.md](usage.md#updates)).
 - **A stream** opens in a window of its own (see [usage.md](usage.md)).
-  A stream window that goes away without ending its stream is noticed
-  within a quarter of a second, and the stream ends with it.
+  A stream window that goes away without being closed ends its stream
+  as it goes, as closing it does: on a Mac when it is ordered out (and is
+  not minimized, in full screen's other window, or hidden with the app),
+  on Windows when it is destroyed. On Linux the stream's window is its own
+  process's, which ends with it.
 
 ### Setup
 

@@ -139,12 +139,6 @@ impl Session {
 
     /// The window is the stream process's: its window manager raises it.
     pub fn show(&self) {}
-
-    /// Closing the stream process's window ends that process, and so the
-    /// stream.
-    pub fn window_gone(&self) -> bool {
-        false
-    }
 }
 
 impl Drop for Session {

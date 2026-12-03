@@ -43,11 +43,11 @@ use objc2_app_kit::{
     NSApplication, NSApplicationPresentationOptions, NSBackingStoreType, NSColor, NSCursor,
     NSEvent, NSEventModifierFlags, NSMainMenuWindowLevel, NSNormalWindowLevel, NSResponder,
     NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowLevel,
-    NSWindowStyleMask,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGAssociateMouseAndMouseCursorPosition, CGWarpMouseCursorPosition};
-use objc2_foundation::{NSNotification, NSObject, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSInteger, NSNotification, NSObject, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CAMetalLayer;
 use parking_lot::Mutex;
 
@@ -748,6 +748,9 @@ pub struct WindowIvars {
     spare: RefCell<Option<Retained<NSWindow>>>,
     /// Minimised from full screen: full screen again when it is back.
     full_on_return: Cell<bool>,
+    /// The window is closing (or already reported gone): ignore any queued
+    /// `checkWindowGone:` or second close notice.
+    closed: Cell<bool>,
 }
 
 define_class!(
@@ -756,6 +759,23 @@ define_class!(
     #[name = "HelioWindowDelegate"]
     #[ivars = WindowIvars]
     pub struct WindowDelegate;
+
+    impl WindowDelegate {
+        // One of its windows was ordered out (`StreamNSWindow`), a turn of
+        // the run loop ago: if the stream's window is now gone, the stream
+        // ends, as closing it ends it.
+        #[unsafe(method(checkWindowGone:))]
+        fn check_window_gone(&self, _sender: Option<&AnyObject>) {
+            if !self.ivars().closed.get() && self.window_gone() {
+                self.ivars().closed.set(true);
+                tracing::warn!("the stream's window is gone; ending the stream");
+                self.ivars().view.with(|h| {
+                    h.release_all();
+                    (h.on_quit)();
+                });
+            }
+        }
+    }
 
     unsafe impl NSObjectProtocol for WindowDelegate {}
 
@@ -821,11 +841,16 @@ define_class!(
         }
 
         // Closed some other way (the close button asks first, above): the
-        // stream must not go on without its window. After the app closed it
-        // itself this says so again, which it ignores.
+        // stream must not go on without its window. When the app closes it
+        // itself (`Window::close`), the delegate is already off the window.
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _n: &NSNotification) {
-            self.ivars().view.with(|h| (h.on_quit)());
+            if !self.ivars().closed.replace(true) {
+                self.ivars().view.with(|h| {
+                    h.release_all();
+                    (h.on_quit)();
+                });
+            }
         }
     }
 );
@@ -838,6 +863,7 @@ impl WindowDelegate {
             full: RefCell::new(None),
             spare: RefCell::new(None),
             full_on_return: Cell::new(false),
+            closed: Cell::new(false),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -849,6 +875,35 @@ impl WindowDelegate {
             .borrow()
             .clone()
             .or_else(|| self.ivars().home.get().cloned())
+    }
+
+    /// The stream's window is gone (ordered out some way that did not close
+    /// it): not on screen, not in the Dock, and not because the app is
+    /// hidden.
+    fn window_gone(&self) -> bool {
+        let Some(w) = self.current() else {
+            return false;
+        };
+        let hidden = NSApplication::sharedApplication(self.mtm()).isHidden();
+        !hidden && !w.isVisible() && !w.isMiniaturized()
+    }
+
+    /// Look whether the stream's window is gone on the run loop's next
+    /// turn, not now: a window ordered out may be on its way into or out of
+    /// full screen (the other window is shown first), or out with the whole
+    /// app as it hides (the app says it is hidden once `hide:` returns).
+    fn check_window_gone_soon(&self) {
+        // SAFETY: `checkWindowGone:` is this class's own method, taking one
+        // object argument (nil here); the run loop retains the target until
+        // it runs, on this, the main, thread.
+        unsafe {
+            let _: () = msg_send![
+                self,
+                performSelector: objc2::sel!(checkWindowGone:),
+                withObject: None::<&AnyObject>,
+                afterDelay: 0.0f64
+            ];
+        }
     }
 
     fn is_full(&self, window: &NSWindow) -> bool {
@@ -1061,6 +1116,24 @@ define_class!(
             let delegate: Option<&AnyObject> = delegate.as_deref().map(|d| d.as_ref());
             if let Some(d) = delegate.and_then(|d| d.downcast_ref::<WindowDelegate>()) {
                 d.toggle_full_screen();
+            }
+        }
+
+        // Ordered out (`orderOut:` and others come here): the stream must
+        // not go on without its window, unseen, where its log-in could not
+        // be opened again. Closing says so itself (`windowWillClose:`); this
+        // is the way a window goes that does not.
+        #[unsafe(method(orderWindow:relativeTo:))]
+        fn order_window(&self, place: NSWindowOrderingMode, other: NSInteger) {
+            // SAFETY: NSWindow's own method, with the arguments it was given.
+            unsafe { msg_send![super(self), orderWindow: place, relativeTo: other] }
+            if place != NSWindowOrderingMode::Out {
+                return;
+            }
+            let delegate = self.delegate();
+            let delegate: Option<&AnyObject> = delegate.as_deref().map(|d| d.as_ref());
+            if let Some(d) = delegate.and_then(|d| d.downcast_ref::<WindowDelegate>()) {
+                d.check_window_gone_soon();
             }
         }
 
@@ -1286,6 +1359,7 @@ impl Window {
     }
 
     pub fn close(&self) {
+        self._delegate.ivars().closed.set(true);
         if let Some(monitor) = self.key_ups.borrow_mut().take() {
             // SAFETY: a monitor `addLocalMonitorForEventsMatchingMask` gave,
             // removed once (taken).
@@ -1298,6 +1372,7 @@ impl Window {
             NSApplication::sharedApplication(mtm)
                 .setPresentationOptions(NSApplicationPresentationOptions::Default);
         }
+        self.window.setDelegate(None);
         self.window.orderOut(None);
         self.window.close();
     }

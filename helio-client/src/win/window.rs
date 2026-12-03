@@ -371,6 +371,9 @@ struct State {
     hwnd: HWND,
     handler: RefCell<Handler>,
     fullscreen: Cell<bool>,
+    /// The app asked the window to close (`WM_APP_QUIT`): the loop ending
+    /// afterwards is expected, not a window gone unexpectedly.
+    closing: Cell<bool>,
 }
 
 thread_local! {
@@ -883,6 +886,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_APP_QUIT => {
+            s.closing.set(true);
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
@@ -1023,6 +1027,7 @@ fn window_thread(
             hwnd,
             handler: RefCell::new(handler),
             fullscreen: Cell::new(fullscreen),
+            closing: Cell::new(false),
         };
         STATE.with(|s| s.set(&state));
         register_raw_mouse(Some(hwnd));
@@ -1039,8 +1044,16 @@ fn window_thread(
         let _ = ready.send(Ok(hwnd.0 as isize));
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             DispatchMessageW(&msg);
+        }
+        // The window is gone without the app closing it (WM_DESTROY ended
+        // the loop): the stream must not go on unseen.
+        if !state.closing.get() {
+            tracing::warn!("the stream's window is gone; ending the stream");
+            let mut h = state.handler.borrow_mut();
+            h.release_all();
+            (h.on_quit)();
         }
 
         let _ = ClipCursor(None);

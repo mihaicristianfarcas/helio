@@ -348,18 +348,6 @@ impl Session {
         }
     }
 
-    /// The window is gone (closed some way that did not end the stream).
-    pub fn window_gone(&self) -> bool {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
-        match &self.window {
-            Some(w) => {
-                !unsafe { IsWindow(Some(HWND(w.hwnd() as *mut core::ffi::c_void))) }.as_bool()
-            }
-            None => false,
-        }
-    }
-
     /// Stop streaming and close the window.
     pub fn close(&mut self) {
         // Unplug the host's pads before the stream goes.

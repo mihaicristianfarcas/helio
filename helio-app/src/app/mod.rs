@@ -299,7 +299,11 @@ impl HelioApp {
             }
         })
         .detach();
-        // A second's tick: "Waking…", elapsed times, the demo's timing.
+        // The window's redraw, every quarter second, for what changes with
+        // time and says nothing: "Waking…" and the spinner, elapsed times,
+        // an agent's figures, the demo's timing. A stream's window going
+        // is not looked for here: the stream says so as it goes (its
+        // `on_end`).
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(250))
@@ -513,18 +517,6 @@ impl HelioApp {
         // Keep "Waking…" and the searching spinner honest without input.
         if self.model.update() || self.agents.is_running() || !self.streams.is_empty() {
             cx.notify();
-        }
-        // A stream window closed some way that did not end its stream (it
-        // would go on, unseen, and a log-in could not be opened again).
-        let gone: Vec<u64> = self
-            .streams
-            .iter()
-            .filter(|s| s.session.window_gone())
-            .map(|s| s.id)
-            .collect();
-        for id in gone {
-            tracing::warn!(id, "a stream's window is gone; ending the stream");
-            self.stream_ended(id, None, window, cx);
         }
         // A session's agent that starts or stops waiting for the user, and
         // its connection's figures, say nothing: look.
