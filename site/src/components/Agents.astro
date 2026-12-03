@@ -154,6 +154,11 @@ import session from '../assets/windows/agent.webp';
     white-space: nowrap;
   }
 
+  .acts li span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .acts li :global(svg) {
     flex-shrink: 0;
     color: var(--sky-4);
@@ -277,5 +282,15 @@ import session from '../assets/windows/agent.webp';
   .deny {
     border: 1px solid var(--line-2);
     color: var(--text);
+  }
+
+  @media (min-width: 861px) and (max-height: 760px) {
+    .thread {
+      padding-bottom: 16px;
+    }
+
+    .ask {
+      padding: 10px 14px 12px;
+    }
   }
 </style>

@@ -204,4 +204,25 @@ const needs = [
     border-radius: 50%;
     background: var(--ink);
   }
+
+  @media (min-width: 861px) and (max-height: 760px) {
+    .page {
+      padding: 14px 18px;
+    }
+
+    .group {
+      margin-top: 10px;
+    }
+
+    .row {
+      padding: 7px 12px;
+    }
+  }
+
+  @media (max-width: 860px) {
+    .page {
+      padding-bottom: 24px;
+      mask-image: none;
+    }
+  }
 </style>

@@ -32,7 +32,7 @@ const panels: Panel[] = [
   {
     system: 'macos',
     name: 'macOS',
-    needs: 'macOS 14 or later; tested on macOS 26',
+    needs: 'macOS 14 or later; tested on macOS 26 and 27',
     file: FILES.macArm,
     detail: 'Apple silicon',
     steps: [
@@ -391,8 +391,28 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     font-size: 0.8125rem;
   }
 
+  @media (min-width: 861px) and (max-height: 760px) {
+    .panel {
+      gap: 16px 32px;
+    }
+
+    .steps {
+      margin-top: 24px;
+      gap: 20px;
+    }
+  }
+
   @media (max-width: 860px) {
-    .panel,
+    .panel {
+      grid-template-columns: 1fr;
+    }
+
+    .steps {
+      gap: 24px 20px;
+    }
+  }
+
+  @media (max-width: 699px) {
     .steps {
       grid-template-columns: 1fr;
     }

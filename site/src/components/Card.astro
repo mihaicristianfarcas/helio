@@ -83,4 +83,14 @@ const { title } = Astro.props;
     object-fit: cover;
     object-position: left top;
   }
+
+  @media (max-width: 860px) {
+    p {
+      max-width: 38rem;
+    }
+
+    .visual :global(.shot) {
+      max-height: 360px;
+    }
+  }
 </style>

@@ -1,7 +1,8 @@
 ---
-//! The landing page: what Helio is, how fast it is against Moonlight, what
-//! the one app does, how it keeps a stream private, AI agents, and the
-//! downloads. Only what matters most is here; the rest is in the
+//! The landing page: what Helio is, what the one app does, how it keeps a
+//! stream private, AI agents, then how it measures and compares against
+//! Moonlight, Sunshine and Apollo (and what the public beta supports), and
+//! the downloads. Only what matters most is here; the rest is in the
 //! documentation (pages/docs), which the repository's own docs make.
 import Base from '../layouts/Base.astro';
 import Agents from '../components/Agents.astro';
@@ -48,10 +49,10 @@ const structuredData = {
   <Nav landing />
   <main id="main">
     <Hero />
-    <Latency />
     <OneApp />
     <Private />
     <Agents />
+    <Latency />
     <Install />
   </main>
   <Footer />

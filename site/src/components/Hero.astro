@@ -32,7 +32,7 @@ const streamAlt =
     </h1>
     <p class="lead rise" style="--i: 1">
       Low-latency remote desktop and game streaming, straight from one computer to another, inside a post-quantum
-      WireGuard tunnel. One app for macOS, Windows and Linux, free and open source. Now in public beta.
+      WireGuard tunnel. One native Rust app for macOS, Windows and Linux, GPL-3.0, no account or telemetry. Public beta.
     </p>
     <div class="actions rise" style="--i: 2">
       <a class="button primary" href="#install">
@@ -119,10 +119,9 @@ const streamAlt =
     letter-spacing: -0.045em;
   }
 
-  /* Wider, each phrase on one line: the longer is 16.8em wide, so 5.5vw
-     and 4.4rem keep it inside the column (976 px at 1024 wide, 1200 at
-     most). */
-  @media (min-width: 861px) {
+  /* Wider (tablet portrait and up), each phrase on one line: the longer is
+     16.8em wide, so 5.5vw and 4.4rem keep it inside the column. */
+  @media (min-width: 640px) {
     h1 {
       font-size: min(var(--hero-size), 7.5vh, 5.5vw, 4.4rem);
     }
@@ -191,6 +190,27 @@ const streamAlt =
     display: grid;
     justify-items: end;
     padding-top: clamp(32px, 5vh, 64px);
+  }
+
+  /* Landscape tablets and short laptop screens: keep the hero text and the
+     device pair balanced without the pair growing taller than the viewport. */
+  @media (min-width: 861px) and (max-height: 760px) {
+    .hero {
+      padding-top: clamp(28px, 5vh, 56px);
+    }
+
+    .actions {
+      margin-top: 24px;
+    }
+
+    .stage {
+      padding-top: clamp(24px, 4vh, 40px);
+    }
+
+    .pair {
+      max-width: min(100%, 135svh);
+      margin-inline: auto;
+    }
   }
 
   /* The PC's monitor behind, up and to the right; the MacBook in front of

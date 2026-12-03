@@ -1,9 +1,10 @@
 // Every figure the page quotes, with where it comes from: docs/benchmarks.md,
-// the 0.10.0 series. Change them here when that page changes.
+// the 0.10.0 series (2026-12-02 interleaved runs + earlier bad-link/start/soak
+// series). Change them here when that page changes.
 
 /** The conditions under every figure below, as the page states them. */
 export const SETUP =
-  'A 14″ MacBook Pro (M4 Pro) as the client, a Windows 11 PC with an RTX 3070 Ti as the host, on Ethernet; every stack at the same bitrate on the wire; timed while the client’s screen is recorded, the same way for each.';
+  'A 14″ MacBook Pro (M4 Pro) as the client, a Windows 11 PC with an RTX 3070 Ti as the host, on 1 Gbit/s Ethernet at the same bitrate on the wire; all three stacks interleaved in one session. Clicks are timed while the client’s screen is recorded (the local probe adds ~13 ms); CPU, memory and unrecorded frame delivery are verified without recording too.';
 
 export interface Versus {
   helio: number;
@@ -12,14 +13,13 @@ export interface Versus {
 }
 
 /**
- * "Click to frame, recorded", series F: a click in a game (the scene drawn
- * every refresh) to the frame that shows it, median of five runs of 58
- * clicks, in ms. Helio matches Apollo at 1080p60 and is faster at 1440p120;
- * the other four modes are on that page.
+ * "Click to frame, recorded", series F (2026-12-02): a click in a game (the
+ * scene drawn every refresh) to the frame that shows it, pooled median over
+ * three interleaved runs of 38 clicks (114 clicks, 0 skipped), in ms.
  */
 export const CLICK: (Versus & { mode: string })[] = [
-  { mode: '1080p at 60 fps', helio: 54.1, apollo: 55.0, sunshine: 59.0 },
-  { mode: '1440p at 120 fps', helio: 51.5, apollo: 55.8, sunshine: 55.0 },
+  { mode: '1080p at 60 fps', helio: 55.2, apollo: 56.4, sunshine: 60.8 },
+  { mode: '1440p at 120 fps', helio: 52.7, apollo: 53.9, sunshine: 56.7 },
 ];
 
 /**
@@ -32,10 +32,15 @@ export const CLICK: (Versus & { mode: string })[] = [
  */
 export const START: Versus = { helio: 1.1, apollo: 2.8, sunshine: 4.3 };
 
-/** "Frames shown", 2560x1440 at 120 fps, the counter scene: % of the host's frames. */
-export const FRAMES: Versus = { helio: 97.3, apollo: 86.4, sunshine: 83.4 };
+/**
+ * "Frames shown", unrecorded (2026-12-02): 2560x1440 at 120 fps, counter
+ * scene, client-reported rendered / decoded share with nothing recording.
+ * Helio and Moonlight + Sunshine both deliver ~100%; Apollo's default layout
+ * (144 Hz monitor beside 120 Hz virtual display) drops to 88.0–91.5%.
+ */
+export const UNRECORDED_FRAMES: Versus = { helio: 100.0, apollo: 89.7, sunshine: 99.98 };
 
-/** "Bad links", L1, 5% of packets lost both ways, 2560x1440 at 120 fps: % of the host's frames. */
+/** "Bad links", L1, 5% of packets lost both ways, 2560x1440 at 120 fps (recorded): % of the host's frames. */
 export const LOSS: Versus = { helio: 96.1, apollo: 84.3, sunshine: 85.2 };
 
 /**
@@ -45,14 +50,20 @@ export const LOSS: Versus = { helio: 96.1, apollo: 84.3, sunshine: 85.2 };
  */
 export const NARROWING: Versus = { helio: 84.8, apollo: 40.5, sunshine: 20.7 };
 
-/** "Long sessions": an hour each at 2560x1440 at 120 fps, % of frames shown, mean of the minutes. */
-export const HOUR: Versus = { helio: 96.5, apollo: 85.2, sunshine: 85.0 };
+/** "Bad links", L4n: average Mbit/s arriving at the Mac over the 40 s narrowing read. */
+export const NARROWING_MBPS: Versus = { helio: 24.2, apollo: 42.0, sunshine: 44.1 };
+
+/** "Bad links", L4n: freezes per minute over the 40 s narrowing read (2560x1440 at 60 fps). */
+export const NARROWING_FREEZES: Versus = { helio: 17, apollo: 55, sunshine: 33 };
 
 /** "Long sessions": the client's memory in the hour's last minute, MB (Helio's was 103 in the first too). */
 export const MEMORY: Versus = { helio: 103, apollo: 225, sunshine: 224 };
 
-/** "Load", 2560x1440 at 120 fps on noise: the client's CPU, % of a core, median of five runs. */
-export const CLIENT_CPU: Versus = { helio: 26.7, apollo: 43.5, sunshine: 43.8 };
+/**
+ * "Load", 2560x1440 at 120 fps on noise (2026-12-02): the client's CPU, % of
+ * a core, median of three interleaved runs (exact `ps -o time=` delta).
+ */
+export const CLIENT_CPU: Versus = { helio: 24.1, apollo: 38.5, sunshine: 39.3 };
 
 /**
  * "Starting a stream", in s: the medians of the later starts with the
