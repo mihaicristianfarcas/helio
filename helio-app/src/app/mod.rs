@@ -16,6 +16,7 @@
 mod actions;
 mod demo;
 mod desktop;
+mod layout;
 mod sheets;
 mod sidebar;
 
@@ -107,12 +108,15 @@ pub fn open(show: Show, cx: &mut App) {
         _ => {
             // Back from the menu bar only: a window of its own in the Dock.
             helio_ui::desktop::show_in_dock();
+            // Where it was last, as big, with its panels as wide.
+            let kept = layout::Layout::read(&helio_client::store::data_dir());
             let options = helio_ui::window_options(
                 "Helio",
                 "dev.mihaicristian.helio",
-                940.0,
-                620.0,
-                (680.0, 440.0),
+                layout::WINDOW.0,
+                layout::WINDOW.1,
+                layout::WINDOW_MIN,
+                kept.window.as_ref(),
                 cx,
             );
             let (hosting, updates) = {
@@ -121,7 +125,7 @@ pub fn open(show: Show, cx: &mut App) {
             };
             let opened = cx.open_window(options, |window, cx| {
                 helio_ui::glass::dress(window);
-                cx.new(|cx| HelioApp::new(hosting, updates, window, cx))
+                cx.new(|cx| HelioApp::new(hosting, updates, kept, window, cx))
             });
             let handle = match opened {
                 Ok(handle) => handle,
@@ -267,12 +271,16 @@ pub struct HelioApp {
     /// keyboard as the window is drawn (its ring shows when a key moved it).
     nav_focus: std::collections::HashMap<usize, FocusHandle>,
     focused: Option<FocusHandle>,
+    /// How wide the panels are, and where the window is, kept for the next
+    /// time it opens.
+    layout: layout::LayoutState,
 }
 
 impl HelioApp {
     pub fn new(
         hosting: Entity<Hosting>,
         updates: Rc<Checker>,
+        kept: layout::Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> HelioApp {
@@ -306,6 +314,11 @@ impl HelioApp {
         .detach();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
+        // Where it is, noted as it moves and resizes, and written once it is
+        // still and as it goes.
+        cx.observe_window_bounds(window, |this, window, cx| this.placed(window, cx))
+            .detach();
+        cx.on_release(|this, _| this.keep_placement()).detach();
 
         let model = {
             let waker = waker.clone();
@@ -372,6 +385,7 @@ impl HelioApp {
             setup,
             command_change: None,
             command_demo: None,
+            layout: layout::LayoutState::new(kept),
         };
         app.follow_hosting(window, cx);
         app
@@ -950,6 +964,7 @@ impl Render for HelioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::of(window);
         self.focused = window.focused(cx);
+        self.divider_let_go(cx);
         let mut areas = vec![self.page_scroll.clone()];
         let page: AnyElement = match self.page {
             Page::Hosts => self.render_hosts(t, window, cx),
@@ -985,7 +1000,13 @@ impl Render for HelioApp {
         });
         let page = helio_ui::fade_in(div().size_full().flex().flex_col().child(page), shown, 0.0);
         let setup = self.page == Page::Setup;
+        let sidebar_divider = (!setup).then(|| self.sidebar_divider(cx));
         self.on_actions(div().key_context("HelioApp").track_focus(&self.focus), cx)
+            .on_drag_move(cx.listener(
+                |this, e: &gpui::DragMoveEvent<helio_ui::DividerDrag>, window, cx| {
+                    this.drag_divider(f32::from(e.event.position.x), window, cx)
+                },
+            ))
             .size_full()
             .relative()
             .flex()
@@ -1014,6 +1035,7 @@ impl Render for HelioApp {
                     .bg(if setup { t.reading } else { t.background })
                     .child(page),
             )
+            .children(sidebar_divider)
             .children(menu)
             .children(sheet)
             .children(helio_ui::caption_buttons(window, t))

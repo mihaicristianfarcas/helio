@@ -29,6 +29,8 @@ action on a page. Light and dark follow the system
   copy per data folder (`instance`), starting at login (`login`), the About
   panel and the Dock (`desktop`), and the update check's notice, sheet and
   settings (`updates`, over `helio-update`).
+  Where a window was and how big, to open it there again (`placement`),
+  and the line between two panels that drags one wider (`chrome::divider`).
 - **`helio-app`**: the app. `host/` is This computer: the host's pages, a
   client of its API on localhost (`api.rs`, `worker.rs`, `link.rs`), the hosting
   switch (`switch.rs`) and the host's icon (`tray.rs`).
@@ -62,6 +64,18 @@ the top right in Windows' own glyphs (`chrome::caption_buttons`), and
 Windows handles them as its own (snap layouts on maximize, the double-click
 maximizing), since its title bar would sit opaque and dark above the glass.
 Linux keeps the system's title bar.
+
+The window opens where it was left, as big, on the display it was on (on a
+Mac, in that display's middle if the place is off it since; in the middle of
+the main display if that display is gone), maximized or full screen if it
+was. The sidebar, and an agent session's side panel (what the agent sees),
+are as wide as they were dragged, by the line beside them: a double click
+on the line puts it back where it was at first. The sidebar is 180 to 280
+points wide; the side panel 340 to 760, and it gives way first in a narrow
+window, the conversation beside it keeping 320. All of this is kept in
+`window.toml` in the app's data folder (`app/layout.rs`), written a quarter
+second after the window stops moving and as a divider is let go; under
+`HELIO_UI_DEMO` the window keeps its first layout and writes nothing.
 
 A sidebar on the glass, as asides': **Hosts**; **This computer**; **Agents**
 (**New Session**, the Agents page) and the open **Sessions**; the
@@ -248,7 +262,9 @@ session, or a new one on the first host the agent may use), `login`,
 `pair=HOST:PORT`, `add`, `alone` (hosts found on the network are left
 out: the Hosts page as it is with none), `hosts-sample` (made-up hosts
 instead of the real ones, one card of each state), `size=WxH` (the window that size,
-in points, to see a long page whole), `menu=NAME`, `open=ID` (the select
+in points, to see a long page whole), `sidebar=W` and `panel=W` (the
+sidebar and an agent session's side panel that wide, in points, as if
+dragged, within their limits), `menu=NAME`, `open=ID` (the select
 with that id, open: `fps`, `codec`, `permissions-preset`), `unpair=NAME`,
 `stream=NAME`, `desktop` (that stream's page, while it runs),
 `stop-after=SECS`, `wait=SECS`, `close-login`, `vanish-login`, `step=N`,

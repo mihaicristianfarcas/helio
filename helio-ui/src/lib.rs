@@ -16,6 +16,7 @@ pub mod login;
 pub mod markdown;
 pub mod menus;
 pub mod motion;
+pub mod placement;
 pub mod report;
 pub mod text_field;
 pub mod theme;
@@ -25,13 +26,13 @@ pub mod updates;
 use std::sync::OnceLock;
 
 use gpui::{
-    point, px, size, App, Bounds, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowOptions,
+    point, px, size, App, Bounds, Pixels, SharedString, Size, TitlebarOptions, Window,
+    WindowBounds, WindowOptions,
 };
 
 pub use chrome::{
-    caption_buttons, drag_area, nav_count, nav_dot, nav_list, nav_row, page, page_strip, sidebar,
-    sidebar_foot, sidebar_header,
+    caption_buttons, divider, drag_area, nav_count, nav_dot, nav_list, nav_row, page, page_strip,
+    sidebar, sidebar_foot, sidebar_header, DividerDrag, Edge,
 };
 pub use controls::*;
 pub use focus::{
@@ -41,6 +42,7 @@ pub use focus::{
 pub use icon::{icon, Assets, Icon, IconName, IconSize};
 pub use markdown::markdown;
 pub use motion::{ease, fade_in, Fade, Glide, Grow, FADE, RESIZE};
+pub use placement::{Placement, Shown};
 pub use text_field::{field, Field, FieldEvent, TextField};
 pub use theme::{hex, rgba, Ink, Layer, Metrics, Radius, Theme, Type};
 
@@ -121,41 +123,58 @@ pub fn mono_font() -> SharedString {
 /// Mac with the traffic lights over the sidebar, on Windows with caption
 /// buttons the app draws (`chrome::caption_buttons`), as the system's dark
 /// title bar would sit opaque above the glass. Linux keeps the system's.
+///
+/// It opens where `placement` says it was last ([`Placement::restore`]);
+/// the first time, `width` × `height` in the middle of the main display.
 pub fn window_options(
     title: &str,
     app_id: &str,
     width: f32,
     height: f32,
     min: (f32, f32),
+    placement: Option<&Placement>,
     cx: &App,
 ) -> WindowOptions {
-    // On a small screen (1280 × 800 at 125 %, an agent's display) the window
-    // fits in what the taskbar or Dock leaves, a little inset.
-    let wanted = size(px(width), px(height));
-    let bounds = match cx.primary_display().map(|d| d.visible_bounds()) {
-        Some(area) => {
-            let fit = size(
-                wanted.width.min(area.size.width - px(24.0)).max(px(min.0)),
-                wanted
-                    .height
-                    .min(area.size.height - px(48.0))
-                    .max(px(min.1)),
-            );
-            Bounds::centered_at(area.center(), fit)
-        }
-        None => Bounds::centered(None, wanted, cx),
+    let least = size(px(min.0), px(min.1));
+    let (bounds, display_id) = match placement {
+        Some(placement) => placement.restore(least, cx),
+        None => (
+            WindowBounds::Windowed(first_bounds(width, height, least, cx)),
+            None,
+        ),
     };
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
+        display_id,
         titlebar: Some(TitlebarOptions {
             title: Some(title.to_string().into()),
             appears_transparent: cfg!(any(target_os = "macos", windows)),
             traffic_light_position: cfg!(target_os = "macos").then_some(point(px(16.0), px(16.0))),
         }),
-        window_min_size: Some(size(px(min.0), px(min.1))),
+        window_min_size: Some(least),
         window_background: glass::window_background(),
         app_id: Some(app_id.to_string()),
         ..Default::default()
+    }
+}
+
+/// The window the first time it opens: `width` × `height` in the middle of
+/// the main display. On a small screen (1280 × 800 at 125 %, an agent's
+/// display) it fits in what the taskbar or Dock leaves, a little inset.
+fn first_bounds(width: f32, height: f32, min: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    let wanted = size(px(width), px(height));
+    match cx.primary_display().map(|d| d.visible_bounds()) {
+        Some(area) => {
+            let fit = size(
+                wanted.width.min(area.size.width - px(24.0)).max(min.width),
+                wanted
+                    .height
+                    .min(area.size.height - px(48.0))
+                    .max(min.height),
+            );
+            Bounds::centered_at(area.center(), fit)
+        }
+        None => Bounds::centered(None, wanted, cx),
     }
 }
 

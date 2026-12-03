@@ -7,6 +7,9 @@
 //! `Theme::sidebar`, the page column with `Theme::background` (setup with
 //! `Theme::reading`).
 //!
+//! The sidebar and a page's side panel are as wide as they were dragged
+//! ([`divider`], asides'): the app keeps the widths, within what it allows.
+//!
 //! The strips along the top are the title bar: where nothing is on them,
 //! they move the window ([`drag_area`]). On Windows the app draws the
 //! caption buttons too ([`caption_buttons`]); Windows itself moves,
@@ -14,8 +17,8 @@
 //! bar (GPUI's `WindowControlArea`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Div, ElementId, FontWeight, Pixels, Rgba, ScrollHandle,
-    Stateful, Window, WindowControlArea,
+    div, prelude::*, px, AnyElement, CursorStyle, Div, ElementId, FontWeight, Pixels, Rgba,
+    ScrollHandle, Stateful, Window, WindowControlArea,
 };
 
 use crate::controls::dot;
@@ -30,15 +33,15 @@ const SIDEBAR_EDGE: f32 = 14.0;
 /// The air the rows' list keeps above its first row.
 const NAV_TOP: f32 = 6.0;
 
-/// The sidebar's column: the title bar's lane, then what goes in it. On a
-/// Mac the lane holds the traffic lights; elsewhere (the caption buttons
-/// are over the page on Windows, the system's title bar above on Linux)
-/// the first row is as far from the top as the foot's line is from the
-/// bottom.
-pub fn sidebar(t: Theme) -> Div {
+/// The sidebar's column, `width` wide: the title bar's lane, then what goes
+/// in it. On a Mac the lane holds the traffic lights; elsewhere (the caption
+/// buttons are over the page on Windows, the system's title bar above on
+/// Linux) the first row is as far from the top as the foot's line is from
+/// the bottom.
+pub fn sidebar(width: f32, t: Theme) -> Div {
     div()
         .flex_none()
-        .w(px(Metrics::SIDEBAR))
+        .w(px(width))
         .h_full()
         .flex()
         .flex_col()
@@ -57,6 +60,45 @@ pub fn sidebar(t: Theme) -> Div {
 /// (a move, a double-click maximizing).
 pub fn drag_area() -> Div {
     div().window_control_area(WindowControlArea::Drag)
+}
+
+/// How wide the strip a divider is dragged by is, over the line between two
+/// panels (asides').
+const DIVIDER_GRIP: f32 = 6.0;
+
+/// Which edge of what it is in a divider is measured from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edge {
+    Left,
+    Right,
+}
+
+/// What a divider drags (GPUI's drag: it follows the pointer out of the
+/// window, and ends as the button is let go anywhere). The view's root
+/// takes `on_drag_move::<DividerDrag>` and moves the line.
+pub struct DividerDrag;
+
+/// The line between two panels, `at` points from `edge` of what it is in
+/// (which is `relative()`), as a strip the pointer drags it by. Over the
+/// rows beside it, only the divider is under the pointer. The caller adds
+/// what a press does (note where it started; a double click, back to the
+/// first width), and draws it after the panels it is between, to be over
+/// them.
+pub fn divider(id: impl Into<ElementId>, edge: Edge, at: f32) -> Stateful<Div> {
+    let from = px(at - DIVIDER_GRIP / 2.0);
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .map(|d| match edge {
+            Edge::Left => d.left(from),
+            Edge::Right => d.right(from),
+        })
+        .w(px(DIVIDER_GRIP))
+        .occlude()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .on_drag(DividerDrag, |_, _, _, cx| cx.new(|_| gpui::Empty))
 }
 
 /// The caption buttons' height, as Windows 11 draws them.
@@ -297,4 +339,91 @@ pub fn page(
             t,
         ))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, Context, DragMoveEvent, Modifiers, MouseButton, TestAppContext};
+
+    /// A panel and the page beside it, the panel as wide as its divider is
+    /// dragged: as the app's sidebar is.
+    struct Panels {
+        width: f32,
+        pressed: Option<(f32, f32)>,
+        let_go: bool,
+    }
+
+    impl Render for Panels {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.pressed.is_some() && !cx.has_active_drag() {
+                self.let_go = true;
+            }
+            let width = self.width;
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .on_drag_move(cx.listener(|this, e: &DragMoveEvent<DividerDrag>, _, cx| {
+                    if let Some((from, width)) = this.pressed {
+                        this.width = width + f32::from(e.event.position.x) - from;
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .id("panel")
+                        .w(px(width))
+                        .h_full()
+                        .on_click(|_, _, _| {}),
+                )
+                .child(div().id("page").flex_1().h_full().on_click(|_, _, _| {}))
+                .child(divider("divider", Edge::Left, width).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, _, _| {
+                        this.pressed = Some((f32::from(e.position.x), width));
+                    }),
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn a_divider_dragged_moves_its_panel_edge_with_the_pointer(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Panels {
+            width: 200.0,
+            pressed: None,
+            let_go: false,
+        });
+        let none = Modifiers::none();
+        // On the line, a point to the right of it: still the divider's.
+        cx.simulate_mouse_down(point(px(202.0), px(100.0)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(px(230.0), px(110.0)), MouseButton::Left, none);
+        cx.simulate_mouse_move(point(px(262.0), px(120.0)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.width), 260.0);
+        cx.simulate_mouse_up(point(px(262.0), px(120.0)), MouseButton::Left, none);
+        cx.run_until_parked();
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(
+            view.read_with(cx, |v, _| v.let_go),
+            "the drag ends as it is let go"
+        );
+    }
+
+    #[gpui::test]
+    fn away_from_the_line_a_press_is_the_panels(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Panels {
+            width: 200.0,
+            pressed: None,
+            let_go: false,
+        });
+        cx.simulate_mouse_down(
+            point(px(150.0), px(100.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.pressed.is_none()));
+    }
 }

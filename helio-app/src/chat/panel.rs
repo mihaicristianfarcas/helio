@@ -2,9 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit, Window,
-};
+use gpui::{div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit};
 use helio_agent::computer::{PlanStatus, PlanStep};
 use helio_proto::control::agent_state;
 use helio_ui::{icon, IconName, Ink, Radius, Theme, Type};
@@ -257,15 +255,13 @@ impl HelioApp {
         &mut self,
         id: u64,
         watching: bool,
+        width: f32,
         t: Theme,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(chat) = self.agents.chats.iter().find(|c| c.id == id) else {
             return div().into_any_element();
         };
-        let width = (f32::from(window.bounds().size.width) - helio_ui::Metrics::SIDEBAR) * 0.46;
-        let width = width.clamp(340.0, 760.0);
         let (sw, sh) = (
             chat.settings.width.max(1) as f32,
             chat.settings.height.max(1) as f32,

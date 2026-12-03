@@ -13,7 +13,8 @@ use super::{HelioApp, Page};
 /// comma-separated list: `pair=HOST[:PORT]` opens the pairing sheet, `add`
 /// the add-host sheet, `alone` leaves out the hosts found on the network,
 /// `hosts-sample` lists made-up hosts instead of the real ones, `size=WxH` makes the window that size (points), to see a long page
-/// whole, `unpair=NAME` its confirmation, `menu=NAME` a host's menu,
+/// whole, `sidebar=W` and `panel=W` the sidebar and an agent session's
+/// side panel that wide, as dragged (points, within their limits), `unpair=NAME` its confirmation, `menu=NAME` a host's menu,
 /// `open=ID` opens the select with that id (`fps`, `codec`),
 /// `settings[=video|audio|input|agents]` a settings page,
 /// `command=on|off|elsewhere|taken|unavailable|busy` the `helio` command
@@ -260,6 +261,16 @@ impl HelioApp {
                 .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
             {
                 window.resize(gpui::size(gpui::px(w), gpui::px(h)));
+            } else if let Some(w) = action
+                .strip_prefix("sidebar=")
+                .and_then(|w| w.parse::<f32>().ok())
+            {
+                self.layout.layout.sidebar = Some(w);
+            } else if let Some(w) = action
+                .strip_prefix("panel=")
+                .and_then(|w| w.parse::<f32>().ok())
+            {
+                self.layout.layout.panel = Some(w);
             } else if let Some(name) = action.strip_prefix("unpair=") {
                 match self.model.items.iter().find(|i| i.name == name).cloned() {
                     Some(item) => self.confirm_unpair(&item, cx),
