@@ -20,9 +20,15 @@ gpui.workspace = true
 gpui_platform.workspace = true
 helio-update = { path = "../helio-update" }
 raw-window-handle = "0.6"
+serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 unicode-segmentation = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+# GPUI's test window: a drag simulated through its own event code (chrome.rs).
+gpui = { workspace = true, features = ["test-support"] }
+toml = "0.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

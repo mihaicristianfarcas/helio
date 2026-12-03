@@ -118,7 +118,9 @@ Windows and Linux) opens them.
 
 Settings are kept in `settings.toml` in Helio's data folder, where one left out
 takes its default, beside the paired hosts (`hosts.toml`) and this device's
-keys:
+keys. The window's place and size, and how wide its panels were dragged, are
+in `window.toml` beside them; delete it and the window opens as it did the
+first time:
 
 | System | Helio's data folder |
 |---|---|

@@ -20,11 +20,11 @@ const CARD_MIN: f32 = 200.0;
 const CARD_H: f32 = 176.0;
 const CARD_GAP: f32 = 14.0;
 
-/// How many cards go across the page, for a window this wide.
-fn columns(window: &Window) -> u16 {
-    // The page's column: what the sidebar and the page's margins leave.
-    let page =
-        (f32::from(window.viewport_size().width) - Metrics::SIDEBAR - 56.0).min(Metrics::PAGE);
+/// How many cards go across a page `room` wide (the window less the
+/// sidebar).
+fn columns(room: f32) -> u16 {
+    // The page's column: what the page's margins leave.
+    let page = (room - 56.0).min(Metrics::PAGE);
     (((page + CARD_GAP) / (CARD_MIN + CARD_GAP)).floor() as u16).max(1)
 }
 
@@ -123,7 +123,7 @@ impl HelioApp {
                     .child(
                         div()
                             .grid()
-                            .grid_cols(columns(window))
+                            .grid_cols(columns(self.page_room(window)))
                             .gap(px(CARD_GAP))
                             .children(cards),
                     )

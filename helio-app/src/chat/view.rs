@@ -280,6 +280,7 @@ impl HelioApp {
             );
         let width = window.bounds().size.width;
         let show_panel = panel && width > px(760.0);
+        let panel_width = self.panel_width(window);
         div()
             .size_full()
             .flex()
@@ -291,10 +292,12 @@ impl HelioApp {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .flex()
                     .child(left)
                     .when(show_panel, |d| {
-                        d.child(self.chat_panel(id, watching, t, window, cx))
+                        d.child(self.chat_panel(id, watching, panel_width, t, cx))
+                            .child(self.panel_divider(panel_width, cx))
                     }),
             )
             .into_any_element()

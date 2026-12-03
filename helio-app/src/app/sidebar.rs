@@ -280,7 +280,7 @@ impl HelioApp {
         } else {
             helio_ui::name_with_version("Helio", env!("CARGO_PKG_VERSION")).into_any_element()
         };
-        helio_ui::sidebar(t)
+        helio_ui::sidebar(self.layout.layout.sidebar_width(), t)
             .child(
                 // Scrolls when the window is short.
                 div()
