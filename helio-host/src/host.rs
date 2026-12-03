@@ -11,7 +11,7 @@ use helio_proto::control::{Control, EndReason};
 use helio_proto::header::{Header, Kind};
 use helio_proto::{input, HEADER_LEN};
 use helio_transport::{Endpoint, Identity, Peer, Received};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex, RwLock};
 
 use crate::clients::Clients;
 use crate::config::HostConfig;
@@ -67,6 +67,9 @@ pub struct Host {
     shared: Arc<crate::session::Shared>,
     sessions: Sender<crate::session::SessionCmd>,
     session_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Generation + condvar waking the `presence` thread on shutdown,
+    /// `internet_access`/`port_mapping` config changes, or paired-client changes.
+    presence_wake: (Mutex<u64>, Condvar),
     stop: AtomicBool,
     /// When this process started (Unix seconds): the app tells a host that
     /// started again by it.
@@ -151,6 +154,7 @@ impl Host {
             shared,
             sessions: tx,
             session_thread: Mutex::new(Some(session_thread)),
+            presence_wake: (Mutex::new(0), Condvar::new()),
             stop: AtomicBool::new(false),
             started_unix: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -254,7 +258,43 @@ impl Host {
 
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.wake_presence();
         let _ = self.sessions.send(crate::session::SessionCmd::Shutdown);
+    }
+
+    /// Wake the `presence` thread (and any in-flight STUN answer wait) after a
+    /// stop, config update, or paired-client change.
+    pub fn wake_presence(&self) {
+        *self.presence_wake.0.lock() += 1;
+        self.presence_wake.1.notify_all();
+        self.stun.wake();
+    }
+
+    /// Snapshot of the presence wakeup generation, taken before inspecting
+    /// state whose updates call [`Host::wake_presence`].
+    pub(crate) fn presence_gen(&self) -> u64 {
+        *self.presence_wake.0.lock()
+    }
+
+    /// Park the `presence` thread until [`Host::wake_presence`] advances past
+    /// `seen`, the host stops, or `until` (when `Some`) passes.
+    pub(crate) fn wait_presence(&self, seen: u64, until: Option<Instant>) {
+        let mut g = self.presence_wake.0.lock();
+        while *g == seen && !self.stopping() {
+            match until {
+                Some(deadline) => {
+                    if self
+                        .presence_wake
+                        .1
+                        .wait_until(&mut g, deadline)
+                        .timed_out()
+                    {
+                        break;
+                    }
+                }
+                None => self.presence_wake.1.wait(&mut g),
+            }
+        }
     }
 
     /// Restart the host, for `why`: now if no session runs, else when it
@@ -297,6 +337,7 @@ impl Host {
             key: client.x25519.clone(),
             permissions: client.permissions,
         });
+        self.wake_presence();
         Ok(client.permissions)
     }
 
@@ -324,6 +365,9 @@ impl Host {
                 }
             }
         }
+        if removed.is_some() {
+            self.wake_presence();
+        }
         Ok(removed.is_some())
     }
 
@@ -340,6 +384,7 @@ impl Host {
             // the receive timeout (100 ms) at most.
             if self.shared.restart.now() {
                 self.stop.store(true, Ordering::Relaxed);
+                self.wake_presence();
                 break;
             }
             match self.endpoint.recv(&mut buf) {

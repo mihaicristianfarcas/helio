@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const MAGIC: u32 = 0x2112_A442;
@@ -117,14 +117,24 @@ fn decode_address(v: &[u8], xor_id: Option<&TransactionId>) -> Option<SocketAddr
     Some(SocketAddr::new(ip, port))
 }
 
+#[derive(Default)]
+struct Seen {
+    /// server -> (what it saw, when)
+    by_server: HashMap<SocketAddr, (SocketAddr, Instant)>,
+    /// Answers received since the last [`Stun::probe`] call.
+    probe_answers: usize,
+    /// Number of servers queried in the last [`Stun::probe`] call.
+    probe_sent: usize,
+}
+
 /// STUN over a socket someone else reads (the tunnel's): requests go out
 /// through `send`, and the reader hands datagrams to [`Stun::on_datagram`].
 #[derive(Default)]
 pub struct Stun {
     servers: Mutex<Vec<SocketAddr>>,
     pending: Mutex<HashMap<TransactionId, (SocketAddr, Instant)>>,
-    /// server -> (what it saw, when)
-    seen: Mutex<HashMap<SocketAddr, (SocketAddr, Instant)>>,
+    seen: Mutex<Seen>,
+    answered: Condvar,
 }
 
 /// Answers older than this are forgotten (NAT mappings change).
@@ -172,7 +182,11 @@ impl Stun {
                 let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
                 all[..2]
                     .iter()
-                    .filter(|s| seen.get(s).is_some_and(|(_, at)| at.elapsed() < FRESH))
+                    .filter(|s| {
+                        seen.by_server
+                            .get(s)
+                            .is_some_and(|(_, at)| at.elapsed() < FRESH)
+                    })
                     .count()
             };
             if fresh_primary >= 2 {
@@ -192,6 +206,11 @@ impl Stun {
                 pending.insert(id, (server, Instant::now()));
                 to_send.push((server, binding_request(&id)));
             }
+        }
+        {
+            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+            seen.probe_answers = 0;
+            seen.probe_sent = to_send.len();
         }
         for (server, req) in to_send {
             send(&req, server);
@@ -219,18 +238,62 @@ impl Stun {
         if let Some(server) = server {
             if mapped.port() != 0 && crate::portmap::is_public(mapped.ip()) {
                 let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-                seen.retain(|_, (_, at)| at.elapsed() < FRESH);
-                seen.insert(server, (mapped, Instant::now()));
+                seen.by_server.retain(|_, (_, at)| at.elapsed() < FRESH);
+                seen.by_server.insert(server, (mapped, Instant::now()));
+                seen.probe_answers = seen.probe_answers.saturating_add(1);
+                self.answered.notify_all();
             }
         }
         true
+    }
+
+    /// Wait until at least `min` answers (capped at the number of servers
+    /// queried by the last [`Stun::probe`]) have arrived since that probe, or
+    /// `timeout` elapses.
+    pub fn wait_for_answers(&self, min: usize, timeout: Duration) -> usize {
+        self.wait_for_answers_or(min, timeout, || false)
+    }
+
+    /// Like [`Stun::wait_for_answers`], also waking early if `cancel` returns
+    /// true (call [`Stun::wake`] after flipping the cancel condition).
+    pub fn wait_for_answers_or(
+        &self,
+        min: usize,
+        timeout: Duration,
+        mut cancel: impl FnMut() -> bool,
+    ) -> usize {
+        let deadline = Instant::now() + timeout;
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let target = min.min(seen.probe_sent);
+            if seen.probe_answers >= target || cancel() {
+                return seen.probe_answers;
+            }
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                return seen.probe_answers;
+            };
+            let (guard, _) = self
+                .answered
+                .wait_timeout(seen, left)
+                .unwrap_or_else(|e| e.into_inner());
+            seen = guard;
+        }
+    }
+
+    /// Wake any thread parked in [`Stun::wait_for_answers_or`].
+    pub fn wake(&self) {
+        let _guard = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        self.answered.notify_all();
     }
 
     /// Our public addresses as recently seen, most common first.
     pub fn public(&self) -> Vec<SocketAddr> {
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut counts: Vec<(SocketAddr, usize)> = Vec::new();
-        for (addr, at) in seen.values() {
+        for (addr, at) in seen.by_server.values() {
             if at.elapsed() >= FRESH {
                 continue;
             }
@@ -248,6 +311,7 @@ impl Stun {
         self.seen
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .by_server
             .values()
             .filter(|(_, at)| at.elapsed() < FRESH)
             .count()
@@ -258,6 +322,7 @@ impl Stun {
     pub fn looks_symmetric(&self) -> bool {
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let fresh: Vec<SocketAddr> = seen
+            .by_server
             .values()
             .filter(|(_, at)| at.elapsed() < FRESH)
             .map(|(a, _)| *a)
@@ -405,5 +470,66 @@ mod tests {
             wg[0] = ty;
             assert!(!is_stun(&wg));
         }
+    }
+
+    #[test]
+    fn wait_for_answers_wakes_on_replies_cancel_and_empty_servers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // With no resolved servers, waiting returns immediately.
+        let stun = Arc::new(Stun::new());
+        let t0 = Instant::now();
+        stun.probe(|_, _| {});
+        assert_eq!(stun.wait_for_answers(2, Duration::from_secs(5)), 0);
+        assert!(t0.elapsed() < Duration::from_millis(200));
+
+        // With two servers, waiting wakes as soon as both answer.
+        let s1: SocketAddr = "198.51.100.1:3478".parse().unwrap();
+        let s2: SocketAddr = "198.51.100.2:3478".parse().unwrap();
+        *stun.servers.lock().unwrap() = vec![s1, s2];
+        let sent = std::sync::Mutex::new(Vec::new());
+        stun.probe(|d, to| sent.lock().unwrap().push((d.to_vec(), to)));
+        let probes = sent.into_inner().unwrap();
+        assert_eq!(probes.len(), 2);
+
+        let t1 = Instant::now();
+        let stun_bg = stun.clone();
+        let responder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            for (req, srv) in probes {
+                let id: TransactionId = req[8..20].try_into().unwrap();
+                assert!(stun_bg.on_datagram(srv, &make_xor_response(&id, [1, 1, 1, 1], 47800)));
+            }
+        });
+        assert_eq!(stun.wait_for_answers(2, Duration::from_secs(5)), 2);
+        responder.join().unwrap();
+        assert!(
+            t1.elapsed() < Duration::from_millis(500),
+            "STUN wait took {:?}",
+            t1.elapsed()
+        );
+
+        // A second probe resets probe_answers so it waits for fresh answers or cancel.
+        stun.probe(|_, _| {});
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let t2 = Instant::now();
+        let stun_bg = stun.clone();
+        let cancel_bg = cancelled.clone();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            cancel_bg.store(true, Ordering::Release);
+            stun_bg.wake();
+        });
+        let got = stun.wait_for_answers_or(2, Duration::from_secs(5), || {
+            cancelled.load(Ordering::Acquire)
+        });
+        waker.join().unwrap();
+        assert_eq!(got, 0);
+        assert!(
+            t2.elapsed() < Duration::from_millis(500),
+            "STUN cancel wait took {:?}",
+            t2.elapsed()
+        );
     }
 }
