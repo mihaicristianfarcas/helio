@@ -53,6 +53,8 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Best-effort bound for `Msg::Refused` so declining or expiring a stalled
 /// peer returns promptly.
 const REFUSE_TIMEOUT: Duration = Duration::from_secs(1);
+const STREAM_TOKEN: mio::Token = mio::Token(0);
+const WAKE_TOKEN: mio::Token = mio::Token(1);
 
 fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
@@ -223,6 +225,60 @@ pub fn write_msg(s: &mut impl Write, m: &Msg) -> Result<(), PairError> {
     s.write_all(&body)?;
     s.flush()?;
     Ok(())
+}
+
+/// Wait for the next frame from the host until `deadline`, using `mio::Poll`
+/// and `mio::Waker` so cancellation wakes immediately on macOS, Linux and
+/// Windows without polling. On Windows, `TcpStream::shutdown` alone does not
+/// interrupt a concurrent synchronous `recv` until `FIN_WAIT_2` (~120 s).
+fn wait_for_msg(
+    stream: &mut TcpStream,
+    poll: &mut mio::Poll,
+    deadline: Instant,
+    cancel: &Cancel,
+) -> Result<Msg, PairError> {
+    let mut events = mio::Events::with_capacity(4);
+    loop {
+        if cancel.is_cancelled() {
+            return Err(PairError::Cancelled);
+        }
+        stream.set_nonblocking(true)?;
+        let ready = match stream.peek(&mut [0u8; 1]) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => {
+                let _ = stream.set_nonblocking(false);
+                return Err(PairError::Io(e));
+            }
+        };
+        if ready {
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(IO_TIMEOUT))?;
+            return read_msg(stream);
+        }
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| {
+                let _ = stream.set_nonblocking(false);
+                PairError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out waiting for the host",
+                ))
+            })?;
+        let mut mio_stream = mio::net::TcpStream::from_std(stream.try_clone()?);
+        poll.registry()
+            .register(&mut mio_stream, STREAM_TOKEN, mio::Interest::READABLE)?;
+        let polled = poll.poll(&mut events, Some(left));
+        let _ = poll.registry().deregister(&mut mio_stream);
+        drop(mio_stream);
+        stream.set_nonblocking(false)?;
+        match polled {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(PairError::Io(e)),
+        }
+    }
 }
 
 pub fn read_msg(s: &mut impl Read) -> Result<Msg, PairError> {
@@ -408,17 +464,21 @@ pub struct PairedHost {
     pub extras: Extras,
 }
 
-/// Stops a client's pairing from another thread: the connection is closed,
-/// so the host drops the request from its list.
+/// Stops a client's pairing from another thread: wakes the event wait and
+/// closes the connection, so the host drops the request from its list.
 #[derive(Clone, Default)]
 pub struct Cancel {
     cancelled: Arc<AtomicBool>,
+    waker: Arc<Mutex<Option<Arc<mio::Waker>>>>,
     stream: Arc<Mutex<Option<TcpStream>>>,
 }
 
 impl Cancel {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = w.wake();
+        }
         if let Some(s) = self.stream.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = s.shutdown(Shutdown::Both);
         }
@@ -460,6 +520,8 @@ pub fn pair_client_with(
     on_waiting: impl FnOnce(),
 ) -> Result<PairedHost, PairError> {
     let result = pair_inner(addr, client_name, identity, extras, pin, cancel, on_waiting);
+    *cancel.waker.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *cancel.stream.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if cancel.is_cancelled() {
         return Err(PairError::Cancelled);
     }
@@ -476,6 +538,9 @@ fn pair_inner(
     on_waiting: impl FnOnce(),
 ) -> Result<PairedHost, PairError> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+    let mut poll = mio::Poll::new()?;
+    let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE_TOKEN)?);
+    *cancel.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker);
     *cancel.stream.lock().unwrap_or_else(|e| e.into_inner()) = Some(s.try_clone()?);
     if cancel.is_cancelled() {
         return Err(PairError::Cancelled);
@@ -502,17 +567,7 @@ fn pair_inner(
     let deadline = Instant::now() + PIN_TIMEOUT + Duration::from_secs(30);
     let mut on_waiting = Some(on_waiting);
     let (msg_b, host_confirm, kem_ct) = loop {
-        let left = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|d| !d.is_zero())
-            .ok_or_else(|| {
-                PairError::Io(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "timed out waiting for the host",
-                ))
-            })?;
-        s.set_read_timeout(Some(left))?;
-        match read_msg(&mut s)? {
+        match wait_for_msg(&mut s, &mut poll, deadline, cancel)? {
             Msg::Waiting => {
                 // The host sends `Waiting` once; rejecting repeats stops a
                 // peer from keeping this connection open past `PIN_TIMEOUT`.
@@ -1326,8 +1381,14 @@ mod tests {
             panic!("expected a pairing request")
         };
         assert!(req.is_alive());
+        let cancelled_at = std::time::Instant::now();
         cancel.cancel();
         assert!(matches!(client.join().unwrap(), Err(PairError::Cancelled)));
+        assert!(
+            cancelled_at.elapsed() < Duration::from_secs(5),
+            "cancelling hung for {:?}",
+            cancelled_at.elapsed()
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while req.is_alive() {
             assert!(
