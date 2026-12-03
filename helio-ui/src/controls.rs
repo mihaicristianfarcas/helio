@@ -452,9 +452,16 @@ impl RenderOnce for Segmented {
                     .text_size(px(Type::SMALL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if on { t.primary } else { t.secondary })
+                    // Looks removable on the selected segment, whose text is
+                    // already primary; is not. GPUI lays text out in a hover
+                    // colour from a flag that only a hover style's
+                    // mouse-move listener keeps (`div.rs`, request_layout),
+                    // so a segment without one while selected kept the
+                    // "hovered" of its click, and when another was picked it
+                    // stayed bright until the pointer next moved.
+                    .hover(|s| s.text_color(t.primary))
                     .when(!on, |d| {
                         d.cursor_pointer()
-                            .hover(|s| s.text_color(t.primary))
                             .when_some(select, |d, f| d.on_click(move |_, w, cx| f(i, w, cx)))
                     })
                     .child(label)
