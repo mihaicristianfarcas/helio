@@ -12,8 +12,8 @@ description = "The Helio tunnel: post-quantum WireGuard (pq-boringtun) over one 
 # pq-boringtun: static ML-KEM authentication (handshake types 8/9) and the
 # byte-perfect IPv6 MTU segmentation. Pinned so host and client always speak the
 # same handshake; `master` and `demo` lack both features.
-boringtun = { git = "https://github.com/mihaicristianfarcas/pq-boringtun", rev = "ba32aad406705715d870f887fe77a3e5a8d1a886", features = ["pq"] }
-x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
+boringtun = { git = "https://github.com/mihaicristianfarcas/pq-boringtun", rev = "f06e1b305031835eee1fc042d43925bd9d65ae38", features = ["pq"] }
+x25519-dalek = { version = "3.0", features = ["static_secrets", "getrandom"] }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
