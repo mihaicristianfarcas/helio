@@ -23,7 +23,7 @@ const DISCOVER_FOR: Duration = Duration::from_millis(1200);
 /// has been unseen this long.
 const FORGET_AFTER: Duration = Duration::from_secs(30);
 /// How long a woken host's card says "Waking…" at most.
-const WAKE_FOR: Duration = Duration::from_secs(60);
+pub const WAKE_FOR: Duration = Duration::from_secs(60);
 /// Away from the host's network, a host that does not answer is called
 /// asleep only after it has been silent this long. The probe gets through
 /// the host's NAT once the host has opened a path towards this device,

@@ -72,6 +72,11 @@ impl Demo {
         demo
     }
 
+    /// Whether `HELIO_UI_DEMO` still has steps, a snapshot or a timed stop.
+    pub(super) fn active(&self) -> bool {
+        self.at.is_some() || self.stop_after.is_some()
+    }
+
     /// Whether the next steps are for while a stream runs (its page, the
     /// log-in window, a wait).
     pub(super) fn runs_during_stream(&self) -> bool {
@@ -84,6 +89,26 @@ impl Demo {
 }
 
 impl HelioApp {
+    /// One step of the demo driver; returns whether it still has work to do.
+    pub(super) fn demo_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.streams.first().map(|s| (s.id, s.since)) {
+            None => self.run_demo(window, cx),
+            Some((id, since)) => {
+                if self.demo.runs_during_stream() {
+                    self.run_demo(window, cx);
+                }
+                if let Some(after) = self.demo.stop_after {
+                    if since.elapsed() >= after {
+                        self.demo.stop_after = None;
+                        tracing::info!("demo: ending the stream");
+                        self.stream_ended(id, None, window, cx);
+                    }
+                }
+            }
+        }
+        self.demo.active()
+    }
+
     pub(super) fn run_demo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.demo.at.is_none_or(|at| Instant::now() < at) {
             return;

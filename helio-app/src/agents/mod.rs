@@ -314,7 +314,10 @@ impl HelioApp {
                     window,
                     cx,
                 ) {
-                    Ok(c) => self.agents.chats.push(c),
+                    Ok(c) => {
+                        self.agents.chats.push(c);
+                        self.ensure_clock(cx);
+                    }
                     Err(e) => {
                         tracing::warn!(error = e, host, "agent session not opened");
                         self.show_alert("Could not start the session", &e, cx);
@@ -364,6 +367,7 @@ impl HelioApp {
                 });
             }
             self.agents.chats.push(chat);
+            self.ensure_clock(cx);
             self.set_page(Page::Chat(id), cx);
         }
     }

@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::computer::{Computer, Config, LinkStatus, Observer, PlanObserver, Waits};
+use crate::computer::{Computer, Config, LinkStatus, Observer, PlanObserver, StateObserver, Waits};
 use crate::mcp::{self, HttpServer, SharedComputer};
 use crate::providers::{AgentSettings, Confirm, Events};
 use crate::runner::{Continuity, Run, SessionLink, Task};
@@ -129,6 +129,12 @@ impl Conversation {
     /// An action waits for a person to give the keyboard and mouse back.
     pub fn waiting_for_person(&self) -> bool {
         self.waits.waiting()
+    }
+
+    /// Hear when the connection ends, the host's agent state changes, or an
+    /// action starts or stops waiting for a person.
+    pub fn observe_state(&self, observer: StateObserver) {
+        self.computer.lock().observe_state(observer);
     }
 
     /// Time this turn waited for people (not counted against its minutes).
