@@ -11,6 +11,7 @@
 //! (`helio_nat::keys`): nothing in two hosts' records links them to one
 //! client, though the address this client publishes from does.
 
+use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use helio_nat::keys::Sequence;
-use helio_nat::rendezvous::{Kind, Record, Rendezvous, Secret};
+use helio_nat::rendezvous::{public_endpoints, Kind, Record, Rendezvous, Secret};
 use helio_nat::stun::Stun;
 use helio_transport::{Endpoint, Peer};
 
@@ -56,20 +57,33 @@ impl Wan {
     /// Look the host up and remember where it is. Blocking (DHT round trips).
     fn refresh_host(&self, rv: &Rendezvous) -> Option<Vec<SocketAddr>> {
         let r = rv.resolve(&self.secret, Kind::Host)?;
-        if let Ok(true) = Hosts::load(&self.dir).set_wan_addresses(&self.host_x25519, &r.endpoints)
-        {
-            tracing::info!(endpoints = ?r.endpoints, "the host's internet address changed");
+        let endpoints = public_endpoints(&r.endpoints);
+        if endpoints.is_empty() {
+            return None;
         }
-        Some(r.endpoints)
+        if let Ok(true) = Hosts::load(&self.dir).set_wan_addresses(&self.host_x25519, &endpoints) {
+            tracing::info!(endpoints = ?endpoints, "the host's internet address changed");
+        }
+        Some(endpoints)
     }
 }
 
-/// The sequence numbers of this client's records, kept in its data folder.
-fn sequence(dir: &Path) -> Sequence {
-    Sequence::open(
-        dir.join("rendezvous.toml"),
-        helio_transport::identity::write_private,
-    )
+/// The sequence numbers of this client's records, kept in its data folder and
+/// shared across threads in this process so `connect` and `presence` do not
+/// race on `rendezvous.tmp`.
+fn sequence(dir: &Path) -> Arc<Sequence> {
+    static SEQS: OnceLock<Mutex<HashMap<PathBuf, Arc<Sequence>>>> = OnceLock::new();
+    let map = SEQS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| {
+            Arc::new(Sequence::open(
+                dir.join("rendezvous.toml"),
+                helio_transport::identity::write_private,
+            ))
+        })
+        .clone()
 }
 
 /// One DHT client per process: joining takes seconds, so it is started early
@@ -152,13 +166,19 @@ pub fn connect(
     };
 
     // Our intent: re-published while the handshake has not landed.
+    const STUN_RETRY: Duration = Duration::from_secs(5);
     let port = endpoint.local_port();
     let seq = sequence(&wan.dir);
     let mut last_publish: Option<Instant> = None;
+    let mut last_stun_retry: Option<Instant> = None;
     while !done() && started.elapsed() < Duration::from_secs(60) {
         if last_publish.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
             let mut endpoints = stun.public();
-            if endpoints.is_empty() {
+            if endpoints.is_empty() && last_stun_retry.is_none_or(|t| t.elapsed() >= STUN_RETRY) {
+                last_stun_retry = Some(Instant::now());
+                if !stun.has_servers() {
+                    stun.resolve_servers();
+                }
                 stun.probe(|d, to| {
                     let _ = endpoint.send_raw(d, to);
                 });
@@ -166,6 +186,7 @@ pub fn connect(
                 endpoints = stun.public();
             }
             endpoints.extend(helio_nat::keys::global_ipv6(port));
+            let endpoints = public_endpoints(&endpoints);
             if !endpoints.is_empty() {
                 tracing::info!(endpoints = ?endpoints, "asking the host to punch through");
                 if let Err(e) = rv.publish(&wan.secret, &Record::new(Kind::Intent, endpoints), &seq)
@@ -208,7 +229,7 @@ fn public_for_port(dir: &Path) -> Option<Vec<SocketAddr>> {
     }
     let mut out = stun.public();
     out.extend(helio_nat::keys::global_ipv6(port));
-    Some(out)
+    Some(public_endpoints(&out))
 }
 
 /// While Helio is open: keep hosts' internet addresses fresh and tell each
@@ -219,19 +240,25 @@ pub fn presence(dir: PathBuf) {
     std::thread::Builder::new()
         .name("helio-presence".into())
         .spawn(move || {
-            let Some(rv) = shared() else { return };
-            let never = AtomicBool::new(false);
-            if !wait_ready(&rv, &never, Duration::from_secs(30)) {
-                return;
-            }
             let seq = sequence(&dir);
             // By host: what this client last said, when, and under which
             // secret (paired again, it has a new one, and new slots).
-            let mut published: std::collections::HashMap<
-                String,
-                (Vec<SocketAddr>, Instant, [u8; 32]),
-            > = Default::default();
+            let mut published: HashMap<String, (Vec<SocketAddr>, Instant, [u8; 32])> =
+                Default::default();
             loop {
+                // Keep retrying if Helio started offline: once the network
+                // returns, the DHT bootstraps and warm paths resume.
+                let Some(rv) = shared() else {
+                    std::thread::sleep(EVERY);
+                    continue;
+                };
+                if !rv.is_ready() {
+                    let never = AtomicBool::new(false);
+                    if !wait_ready(&rv, &never, Duration::from_secs(30)) {
+                        std::thread::sleep(EVERY);
+                        continue;
+                    }
+                }
                 let hosts: Vec<Wan> = Hosts::load(&dir)
                     .list()
                     .iter()

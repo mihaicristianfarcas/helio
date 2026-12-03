@@ -42,6 +42,7 @@ pub fn tunnel_port(dir: &Path) -> u16 {
     if let Some(p) = std::fs::read_to_string(&path)
         .ok()
         .and_then(|t| t.trim().parse::<u16>().ok())
+        .filter(|&p| p != 0)
     {
         return p;
     }
@@ -174,11 +175,14 @@ impl KnownHost {
     /// one.
     pub fn rendezvous_secret(&self) -> Option<[u8; 32]> {
         let h = self.rendezvous_secret.as_deref()?;
-        let v: Vec<u8> = (0..h.len())
+        if h.len() != 64 || !h.is_ascii() {
+            return None;
+        }
+        let v: Option<Vec<u8>> = (0..64)
             .step_by(2)
-            .filter_map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok())
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).ok())
             .collect();
-        v.try_into().ok()
+        v?.try_into().ok()
     }
 
     /// Addresses to try, local network first (see [`KnownHost::local_address`]).
@@ -491,6 +495,24 @@ pub(crate) mod tests {
             .upsert(KnownHost::by_hand("other", "192.168.1.20:47800", "x", "m"))
             .unwrap();
         assert_eq!(Hosts::load(&dir).list().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_rendezvous_secret_and_zero_port_are_rejected() {
+        let mut h = KnownHost::by_hand("gaming-pc", "192.168.1.20:47800", "x", "m");
+        h.rendezvous_secret = Some("01".repeat(32));
+        assert_eq!(h.rendezvous_secret(), Some([1u8; 32]));
+        // Embedded invalid hex (66 chars -> 32 valid pairs if skipped) must fail.
+        h.rendezvous_secret = Some(format!("zz{}", "01".repeat(32)));
+        assert_eq!(h.rendezvous_secret(), None);
+        h.rendezvous_secret = Some("01".repeat(31));
+        assert_eq!(h.rendezvous_secret(), None);
+
+        let dir = scratch("zero-port");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("port"), "0").unwrap();
+        assert_ne!(tunnel_port(&dir), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

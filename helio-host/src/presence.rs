@@ -31,14 +31,16 @@
 //! asks no STUN server, and maps no port; it is reachable on the local
 //! network alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use helio_nat::keys::utc_day;
-use helio_nat::rendezvous::{now_ms, Kind, Record, Rendezvous, Secret};
+use helio_nat::rendezvous::{
+    now_ms, public_endpoints, Kind, Record, Rendezvous, Secret, CLOCK_AHEAD_MS,
+};
 use helio_transport::{Endpoint, PublicIdentity};
 
 use crate::host::Host;
@@ -233,23 +235,48 @@ fn publish<'a>(
     })
 }
 
-/// The intents the host has acted on: the last nonce from each client.
+/// Recent intent nonces remembered per client: stops two out-of-sync (or
+/// adversarial) DHT nodes from alternating two valid intents from the last
+/// `INTENT_MAX_AGE` window and re-triggering punches on every poll.
+const MAX_SEEN_NONCES: usize = 32;
+
+/// The intents the host has acted on: recent nonces from each client.
 #[derive(Default)]
 struct Intents {
-    seen: HashMap<[u8; 32], u64>,
+    seen: HashMap<[u8; 32], VecDeque<u64>>,
 }
 
 impl Intents {
     /// Whether to act on intent `r` from `client`, at `now_ms` by the
     /// host's clock. An intent is fresh when the host first sees its nonce,
-    /// wherever the client's clock stands, and is acted on then only; its
-    /// own timestamp only rules out one older than `INTENT_MAX_AGE`.
+    /// wherever the client's clock stands within `INTENT_MAX_AGE` of the
+    /// host's (past or future), and is acted on then only.
     fn first_sight(&mut self, client: [u8; 32], r: &Record, now_ms: u64) -> bool {
-        if now_ms.saturating_sub(r.at_ms) > INTENT_MAX_AGE.as_millis() as u64 {
+        let max_age = INTENT_MAX_AGE.as_millis() as u64;
+        if now_ms.saturating_sub(r.at_ms) > max_age || r.at_ms.saturating_sub(now_ms) > max_age {
             return false;
         }
-        self.seen.insert(client, r.nonce) != Some(r.nonce)
+        let seen = self.seen.entry(client).or_default();
+        if seen.contains(&r.nonce) {
+            return false;
+        }
+        if seen.len() >= MAX_SEEN_NONCES {
+            seen.pop_front();
+        }
+        seen.push_back(r.nonce);
+        true
     }
+}
+
+/// Remaining freshness for a presence record `r` as of `now_ms`, rejecting
+/// records stamped either older than `PRESENCE_FRESH` or further ahead than
+/// `CLOCK_AHEAD_MS`.
+fn presence_remaining(r: &Record, now_ms: u64) -> Option<Duration> {
+    if r.at_ms.saturating_sub(now_ms) > CLOCK_AHEAD_MS {
+        return None;
+    }
+    let age = Duration::from_millis(now_ms.saturating_sub(r.at_ms));
+    PRESENCE_FRESH.checked_sub(age).filter(|d| !d.is_zero())
 }
 
 /// Look a client's intent and presence up, both at once.
@@ -283,6 +310,9 @@ fn on_intent(
 pub fn run(host: Arc<Host>) {
     // The DHT, joined while internet access is on.
     let mut dht: Option<Rendezvous> = None;
+    let mut join_retry: Option<Instant> = None;
+    let mut join_wait = Duration::from_secs(10);
+    let mut last_stun_resolve: Option<Instant> = None;
     let port = host.endpoint.local_port();
     // What was published for each client, by its tunnel key.
     let mut published: HashMap<[u8; 32], Published> = HashMap::new();
@@ -303,6 +333,9 @@ pub fn run(host: Arc<Host>) {
         };
         if !internet {
             mapping.release(&host);
+            join_retry = None;
+            join_wait = Duration::from_secs(10);
+            last_stun_resolve = None;
             if dht.take().is_some() {
                 tracing::info!("internet access off: left the DHT");
                 published.clear();
@@ -316,13 +349,28 @@ pub fn run(host: Arc<Host>) {
         let rv = match &mut dht {
             Some(rv) => rv,
             empty => {
+                if join_retry.is_some_and(|t| Instant::now() < t) {
+                    std::thread::sleep(IDLE);
+                    continue;
+                }
                 host.stun.resolve_servers();
+                last_stun_resolve = Some(Instant::now());
                 match Rendezvous::join() {
-                    Ok(rv) => empty.insert(rv),
+                    Ok(rv) => {
+                        join_retry = None;
+                        join_wait = Duration::from_secs(10);
+                        empty.insert(rv)
+                    }
                     Err(e) => {
-                        tracing::warn!(error = %e, "cannot join the DHT; clients can only \
-                            connect from the local network");
-                        return;
+                        tracing::warn!(
+                            error = %e,
+                            retry_secs = join_wait.as_secs(),
+                            "cannot join the DHT; retrying (local network still works)"
+                        );
+                        join_retry = Some(Instant::now() + join_wait);
+                        join_wait = (join_wait * 2).min(Duration::from_secs(60));
+                        std::thread::sleep(IDLE);
+                        continue;
                     }
                 }
             }
@@ -331,6 +379,19 @@ pub fn run(host: Arc<Host>) {
             mapping.keep(&host, port);
         } else {
             mapping.release(&host);
+        }
+        // Re-resolve STUN servers if DNS failed at boot, no server answers, or
+        // enough hours have passed for public STUN IPs to rotate.
+        let need_resolve = if !host.stun.has_servers() {
+            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        } else if host.stun.answers() == 0 {
+            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(5 * 60))
+        } else {
+            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(6 * 3600))
+        };
+        if need_resolve {
+            host.stun.resolve_servers();
+            last_stun_resolve = Some(Instant::now());
         }
         if last_probe.is_none_or(|t| t.elapsed() >= STUN_EVERY) {
             last_probe = Some(Instant::now());
@@ -344,6 +405,12 @@ pub fn run(host: Arc<Host>) {
         if !host.config.read().internet_access {
             continue;
         }
+        // Wait for the DHT to finish bootstrapping before putting or looking up;
+        // putting into an empty routing table fails immediately into 60 s backoff.
+        if !rv.is_ready() {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
 
         let mut endpoints = host.stun.public();
         if let Some(m) = &mapping.current {
@@ -352,6 +419,7 @@ pub fn run(host: Arc<Host>) {
             }
         }
         endpoints.extend(helio_nat::keys::global_ipv6(port));
+        let endpoints = public_endpoints(&endpoints);
         let clients = watched(&host);
         // A client removed: nothing more is published for it or done
         // towards it.
@@ -384,22 +452,24 @@ pub fn run(host: Arc<Host>) {
         turn = turn.wrapping_add(1);
         let key = c.public.x25519;
         let (intent, presence) = lookup(rv, c);
-        if let Some(r) = intent {
-            on_intent(
-                &host.endpoint,
-                host.stop_flag(),
-                &mut intents,
-                c,
-                &r,
-                now_ms(),
-            );
-        }
-        if let Some(r) = presence.filter(|r| r.age() < PRESENCE_FRESH) {
-            let fresh_until = Instant::now() + PRESENCE_FRESH.saturating_sub(r.age());
-            if present.get(&key).is_none_or(|(e, _)| *e != r.endpoints) {
-                tracing::info!(client = c.name, endpoints = ?r.endpoints, "keeping a path open to a client");
+        let now = now_ms();
+        if let Some(mut r) = intent {
+            r.endpoints = public_endpoints(&r.endpoints);
+            if !r.endpoints.is_empty() {
+                on_intent(&host.endpoint, host.stop_flag(), &mut intents, c, &r, now);
             }
-            present.insert(key, (r.endpoints, fresh_until));
+        }
+        if let Some(r) = presence {
+            if let Some(rem) = presence_remaining(&r, now) {
+                let eps = public_endpoints(&r.endpoints);
+                if !eps.is_empty() {
+                    let fresh_until = Instant::now() + rem;
+                    if present.get(&key).is_none_or(|(e, _)| *e != eps) {
+                        tracing::info!(client = c.name, endpoints = ?eps, "keeping a path open to a client");
+                    }
+                    present.insert(key, (eps, fresh_until));
+                }
+            }
         }
 
         // Keep the host's NAT open towards every present client not
@@ -442,7 +512,15 @@ impl Mapping {
         }
         match self.current.as_mut() {
             Some(m) => match m.renew() {
-                Ok(()) => self.due = Some(Instant::now() + renew_after(m.lease)),
+                Ok(()) => {
+                    *host.port_mapping.lock() = format!(
+                        "UDP {} forwarded from {} ({})",
+                        port,
+                        m.external,
+                        m.protocol()
+                    );
+                    self.due = Some(Instant::now() + renew_after(m.lease));
+                }
                 Err(e) => {
                     tracing::warn!(error = e, "the router would not renew the port mapping");
                     self.current = None;
@@ -514,9 +592,12 @@ fn punch(endpoint: &Endpoint, stop: &AtomicBool, c: &Watched, endpoints: &[Socke
     }
     tracing::info!(client = c.name, endpoints = ?endpoints, "client wants to connect from \
         the internet; punching");
-    let Ok(packets) = endpoint.initiation(&peer) else {
+    let Ok(packets) = endpoint.fresh_initiation(&peer) else {
         return;
     };
+    if packets.is_empty() {
+        return;
+    }
     for _ in 0..4 {
         for &ep in endpoints {
             let _ = endpoint.send_initiation(&peer, &packets, ep);
@@ -561,6 +642,34 @@ mod tests {
             !intents.first_sight(client, &intent(now - 11 * 60_000, 3), now),
             "older than ten minutes by its own clock"
         );
+        assert!(
+            !intents.first_sight(client, &intent(now + 11 * 60_000, 4), now),
+            "more than ten minutes in the future"
+        );
+        // Alternating between two previously seen valid intents must not re-fire.
+        assert!(
+            !intents.first_sight(client, &intent(now - 5 * 60_000, 1), now),
+            "replayed earlier nonce"
+        );
+        assert!(
+            !intents.first_sight(client, &intent(now + 5 * 60_000, 2), now),
+            "replayed newer nonce"
+        );
+    }
+
+    #[test]
+    fn presence_freshness_rejects_stale_and_far_future_records() {
+        let now = 20_000 * 86_400_000;
+        let presence = |at_ms| Record {
+            kind: Kind::Presence,
+            at_ms,
+            nonce: 1,
+            endpoints: Vec::new(),
+        };
+        assert!(presence_remaining(&presence(now - 60_000), now).is_some());
+        assert!(presence_remaining(&presence(now + 60_000), now).is_some());
+        assert!(presence_remaining(&presence(now - 7 * 60_000), now).is_none());
+        assert!(presence_remaining(&presence(now + 15 * 60_000), now).is_none());
     }
 
     /// Receive (which answers handshakes) and tick, until `stop`.
