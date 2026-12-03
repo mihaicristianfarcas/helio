@@ -1134,7 +1134,7 @@ impl RenderOnce for Field {
             .text_size(px(text_size))
             .line_height(px(line_height))
             .when(f.mono, |d| d.font_family(crate::mono_font()))
-            // asides' fields: a control's surface and outline; the caret
+            // A control's surface and outline; the caret
             // shows which has the keyboard, and the ring when a key moved it.
             .when(self.chrome, |d| {
                 d.relative()

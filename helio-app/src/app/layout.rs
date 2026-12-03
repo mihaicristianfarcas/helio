@@ -1,6 +1,5 @@
 //! How wide the sidebar and an agent session's side panel were dragged, and
-//! where the window was, kept for the next time it opens, as asides keeps
-//! its window's (`asides-overlay`'s `window.rs`, `Layout`).
+//! where the window was, kept for the next time it opens.
 //!
 //! They are in `window.toml` in the app's data folder, beside
 //! `settings.toml`: only the window reads and writes it, a move or a drag

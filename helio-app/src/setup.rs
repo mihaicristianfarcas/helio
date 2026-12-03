@@ -1,5 +1,5 @@
-//! Setup, the whole window, in asides' setup (`window.rs`'s `SetupStep`):
-//! the first time the app opens, or from Settings → General. Its steps
+//! Setup, the whole window: the first time the app opens, or from
+//! Settings → General. Its steps
 //! along the top, the step, and Back, Skip and Continue at the bottom; each
 //! step fades in as the others do.
 //!
@@ -26,7 +26,7 @@ use helio_ui::{
 use crate::app::{HelioApp, Page};
 use crate::prefs::Prefs;
 
-/// Setup's column (asides' `SETUP_WIDTH`).
+/// Setup's column.
 const WIDTH: f32 = 560.0;
 
 /// Setup's steps, in order.

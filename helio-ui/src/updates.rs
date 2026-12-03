@@ -46,7 +46,7 @@ fn interrupts() -> &'static str {
 /// there is nothing newer. The caller makes a click open the sheet.
 pub fn notice(app: &UpdateApp, status: &Status, t: Theme) -> Option<Stateful<gpui::Div>> {
     let update = status.update.as_ref()?;
-    // asides' foot: a row like the pages', the update in green.
+    // A row like the pages', the update in green.
     let tint = t.ink(crate::Ink::FRESH);
     Some(
         div()

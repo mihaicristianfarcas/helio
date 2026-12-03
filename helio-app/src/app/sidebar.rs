@@ -1,4 +1,4 @@
-//! The sidebar, as asides' (`window.rs`): Hosts; This computer (one row
+//! The sidebar: Hosts; This computer (one row
 //! while hosting is off, the host's pages while it is on); Agents (a new
 //! session) and the open sessions; the settings pages; and a foot that says
 //! the version, or offers an update. The pages are one stop for Tab, the arrows going up

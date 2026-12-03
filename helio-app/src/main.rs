@@ -2,7 +2,7 @@
 //! list, pairing, streaming, AI agents), and, with hosting on, let your
 //! devices play this one (This computer: the host's pages, its icon in the
 //! menu bar or notification area). One app for macOS, Windows and Linux,
-//! drawn with GPUI in asides' look (helio-ui). Streams open in their own
+//! drawn with GPUI (helio-ui). Streams open in their own
 //! window, from helio-client; the host runs on its own (`helio-host`), started and
 //! stopped by the hosting switch (`host::switch`).
 //!

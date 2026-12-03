@@ -1,4 +1,4 @@
-//! The controls the app is built from, as asides' (`controls.rs`): quiet
+//! The controls the app is built from: quiet
 //! bordered buttons and the soft blue for the one main action, a glass pill
 //! behind what is selected (sliding to the next), selects whose menus fade in
 //! under them, settings as cards of rows that each say what they do. Every
@@ -35,7 +35,7 @@ pub enum ButtonKind {
     /// Bordered and quiet: most actions.
     #[default]
     Quiet,
-    /// asides' soft blue: the one main action on a page or sheet.
+    /// The soft blue: the one main action on a page or sheet.
     Accent,
     /// Red text on a red wash: removing, stopping.
     Danger,

@@ -1,4 +1,4 @@
-//! How things move, as in asides (`controls.rs`' transitions): what opens and
+//! How things move: what opens and
 //! closes fades in 140 ms, rising a few points into place; a width eases in
 //! 100 ms; what is selected sits on a glass pill that slides from one item to
 //! the next. All eased out (cubic): quick to start, gentle to settle.
@@ -21,7 +21,7 @@ pub const FADE: Duration = Duration::from_millis(140);
 /// How long a width takes to ease ([`Grow`]): shorter than a fade, for the
 /// edges to be there as the words they go around have faded in. As long,
 /// they still closed in on short words for as long again, after the words
-/// had changed (asides).
+/// had changed.
 pub const RESIZE: Duration = Duration::from_millis(100);
 
 /// Eased out: quick to start, gentle to settle.

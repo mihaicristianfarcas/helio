@@ -1,5 +1,5 @@
 //! The window: a sidebar (Hosts, This computer, Agents, the open sessions,
-//! the settings pages) beside the page it selects, in asides' structure, and
+//! the settings pages) beside the page it selects, and
 //! the sheets over them (pairing, adding a host, unpairing, alerts, the
 //! host's confirmations). Setup takes the whole window (`crate::setup`). The
 //! logic under it is the same the `helio` CLI drives; This computer's pages
@@ -1026,7 +1026,7 @@ impl Render for HelioApp {
         let menu = self.host_menu(t, cx);
         helio_ui::scroll_areas(areas);
         // Each page fades in as it is picked, as the sidebar's pill slides to
-        // it (asides); setup's steps too.
+        // it; setup's steps too.
         let shown = gpui::ElementId::Name(match self.page {
             Page::Host(p) => format!("page-host-{p:?}-{:?}", self.host_conn(cx)).into(),
             Page::Setup => format!("page-setup-{:?}", self.setup.step).into(),
@@ -1057,7 +1057,7 @@ impl Render for HelioApp {
                 }),
             )
             // Setup is the whole window, without the sidebar, near solid to
-            // read through (asides).
+            // read through.
             .when(!setup, |d| d.child(self.sidebar(t, cx)))
             .child(
                 div()
@@ -1097,7 +1097,7 @@ impl HelioApp {
 }
 
 /// A page's scrolling body, its content in a centred column, the bar beside
-/// it (asides' pages).
+/// it.
 pub fn page_body(
     id: &'static str,
     scroll: &gpui::ScrollHandle,
