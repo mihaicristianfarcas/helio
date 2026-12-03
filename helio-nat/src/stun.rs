@@ -54,6 +54,11 @@ pub fn parse_response(d: &[u8]) -> Option<(TransactionId, SocketAddr)> {
         return None;
     }
     let len = u16::from_be_bytes([d[2], d[3]]) as usize;
+    // RFC 8489 §5: STUN message length is a multiple of 4 and excludes the
+    // 20-byte header; reject truncated or overlong datagrams.
+    if !len.is_multiple_of(4) || d.len() != 20 + len {
+        return None;
+    }
     let body = d.get(20..20 + len)?;
     let id: TransactionId = d[8..20].try_into().ok()?;
     let mut plain = None;
@@ -81,7 +86,10 @@ fn decode_address(v: &[u8], xor_id: Option<&TransactionId>) -> Option<SocketAddr
     }
     let ip = match family {
         1 => {
-            let mut b: [u8; 4] = v.get(4..8)?.try_into().ok()?;
+            if v.len() != 8 {
+                return None;
+            }
+            let mut b: [u8; 4] = v[4..8].try_into().ok()?;
             if xor_id.is_some() {
                 for (x, c) in b.iter_mut().zip(cookie) {
                     *x ^= c;
@@ -90,9 +98,14 @@ fn decode_address(v: &[u8], xor_id: Option<&TransactionId>) -> Option<SocketAddr
             IpAddr::V4(Ipv4Addr::from(b))
         }
         2 => {
-            let mut b: [u8; 16] = v.get(4..20)?.try_into().ok()?;
+            if v.len() != 20 {
+                return None;
+            }
+            let mut b: [u8; 16] = v[4..20].try_into().ok()?;
             if let Some(id) = xor_id {
-                let key: Vec<u8> = cookie.iter().chain(id.iter()).copied().collect();
+                let mut key = [0u8; 16];
+                key[..4].copy_from_slice(&cookie);
+                key[4..].copy_from_slice(id);
                 for (x, k) in b.iter_mut().zip(key) {
                     *x ^= k;
                 }
@@ -130,26 +143,58 @@ impl Stun {
             .filter_map(|s| s.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4))
             .collect();
         if !found.is_empty() {
-            *self.servers.lock().unwrap() = found;
+            *self.servers.lock().unwrap_or_else(|e| e.into_inner()) = found;
         }
     }
 
-    /// Ask the first two servers where they see us.
-    pub fn probe(&self, send: impl Fn(&[u8], SocketAddr)) {
-        let servers: Vec<SocketAddr> = self
+    /// Whether any STUN server address has been resolved.
+    pub fn has_servers(&self) -> bool {
+        !self
             .servers
             .lock()
-            .unwrap()
-            .iter()
-            .take(2)
-            .copied()
-            .collect();
-        let mut pending = self.pending.lock().unwrap();
-        pending.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
-        for server in servers {
-            let id = transaction_id();
-            pending.insert(id, (server, Instant::now()));
-            send(&binding_request(&id), server);
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    /// Ask the first two servers where they see us, or all resolved servers if
+    /// fewer than two of the first two have answered recently (fallback when a
+    /// server is down or blocked).
+    pub fn probe(&self, send: impl Fn(&[u8], SocketAddr)) {
+        let all: Vec<SocketAddr> = self
+            .servers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let servers = if all.len() <= 2 {
+            all
+        } else {
+            let fresh_primary = {
+                let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+                all[..2]
+                    .iter()
+                    .filter(|s| seen.get(s).is_some_and(|(_, at)| at.elapsed() < FRESH))
+                    .count()
+            };
+            if fresh_primary >= 2 {
+                all[..2].to_vec()
+            } else {
+                all
+            }
+        };
+        // Record pending transactions before releasing the lock so `send`
+        // (a UDP syscall) never blocks the receive thread in `on_datagram`.
+        let mut to_send = Vec::with_capacity(servers.len());
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            pending.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+            for server in servers {
+                let id = transaction_id();
+                pending.insert(id, (server, Instant::now()));
+                to_send.push((server, binding_request(&id)));
+            }
+        }
+        for (server, req) in to_send {
+            send(&req, server);
         }
     }
 
@@ -158,24 +203,35 @@ impl Stun {
         let Some((id, mapped)) = parse_response(d) else {
             return false;
         };
-        let Some((server, _)) = self.pending.lock().unwrap().remove(&id) else {
-            return true;
+        let server = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let matches = pending.get(&id).is_some_and(|(s, _)| {
+                from.port() == s.port() && from.ip().to_canonical() == s.ip().to_canonical()
+            });
+            if !matches {
+                return true;
+            }
+            pending.remove(&id).map(|(s, _)| s)
         };
-        if server.ip() == from.ip() || from.ip().to_canonical() == server.ip() {
-            self.seen
-                .lock()
-                .unwrap()
-                .insert(server, (mapped, Instant::now()));
+        // Public STUN servers only ever observe a public IP and non-zero port;
+        // ignore spoofed private/loopback/multicast/port-0 answers so they
+        // never reach a DHT record or cause the peer to probe internal hosts.
+        if let Some(server) = server {
+            if mapped.port() != 0 && crate::portmap::is_public(mapped.ip()) {
+                let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+                seen.retain(|_, (_, at)| at.elapsed() < FRESH);
+                seen.insert(server, (mapped, Instant::now()));
+            }
         }
         true
     }
 
     /// Our public addresses as recently seen, most common first.
     pub fn public(&self) -> Vec<SocketAddr> {
-        let seen = self.seen.lock().unwrap();
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut counts: Vec<(SocketAddr, usize)> = Vec::new();
         for (addr, at) in seen.values() {
-            if at.elapsed() > FRESH {
+            if at.elapsed() >= FRESH {
                 continue;
             }
             match counts.iter_mut().find(|(a, _)| a == addr) {
@@ -191,7 +247,7 @@ impl Stun {
     pub fn answers(&self) -> usize {
         self.seen
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|(_, at)| at.elapsed() < FRESH)
             .count()
@@ -200,7 +256,7 @@ impl Stun {
     /// Two servers saw different public ports: a new mapping per destination
     /// (symmetric NAT), which punching cannot get through.
     pub fn looks_symmetric(&self) -> bool {
-        let seen = self.seen.lock().unwrap();
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let fresh: Vec<SocketAddr> = seen
             .values()
             .filter(|(_, at)| at.elapsed() < FRESH)
@@ -233,6 +289,17 @@ mod tests {
         assert_eq!(addr, "192.0.2.1:32853".parse().unwrap());
     }
 
+    fn make_xor_response(id: &TransactionId, ip: [u8; 4], port: u16) -> Vec<u8> {
+        let mut resp = vec![0x01, 0x01, 0x00, 0x0c, 0x21, 0x12, 0xa4, 0x42];
+        resp.extend_from_slice(id);
+        resp.extend_from_slice(&[0x00, 0x20, 0x00, 0x08, 0x00, 0x01]);
+        resp.extend_from_slice(&(port ^ 0x2112).to_be_bytes());
+        for (b, c) in ip.iter().zip(MAGIC.to_be_bytes()) {
+            resp.push(b ^ c);
+        }
+        resp
+    }
+
     #[test]
     fn answers_are_matched_to_requests() {
         let stun = Stun::new();
@@ -241,20 +308,92 @@ mod tests {
         stun.probe(|d, to| sent.borrow_mut().push((d.to_vec(), to)));
         let (req, server) = sent.borrow()[0].clone();
         let id: TransactionId = req[8..20].try_into().unwrap();
-        // The server's answer: 203.0.113.9:47800, XOR-encoded.
-        let mut resp = vec![0x01, 0x01, 0x00, 0x0c, 0x21, 0x12, 0xa4, 0x42];
-        resp.extend_from_slice(&id);
-        resp.extend_from_slice(&[0x00, 0x20, 0x00, 0x08, 0x00, 0x01]);
-        resp.extend_from_slice(&(47800u16 ^ 0x2112).to_be_bytes());
-        for (b, c) in [203u8, 0, 113, 9].iter().zip(MAGIC.to_be_bytes()) {
-            resp.push(b ^ c);
-        }
+        let resp = make_xor_response(&id, [1, 1, 1, 1], 47800);
         assert!(stun.on_datagram(server, &resp));
         assert_eq!(
             stun.public(),
-            vec!["203.0.113.9:47800".parse::<SocketAddr>().unwrap()]
+            vec!["1.1.1.1:47800".parse::<SocketAddr>().unwrap()]
         );
         assert!(!stun.looks_symmetric());
+    }
+
+    #[test]
+    fn non_public_zero_port_and_wrong_source_port_answers_are_ignored() {
+        let stun = Stun::new();
+        let server: SocketAddr = "198.51.100.1:3478".parse().unwrap();
+        *stun.servers.lock().unwrap() = vec![server];
+
+        for (bad_ip, bad_port) in [
+            ([127, 0, 0, 1], 47800),
+            ([192, 168, 1, 10], 53),
+            ([224, 0, 0, 1], 5353),
+            ([1, 1, 1, 1], 0),
+        ] {
+            let sent = std::cell::RefCell::new(Vec::new());
+            stun.probe(|d, to| sent.borrow_mut().push((d.to_vec(), to)));
+            let id: TransactionId = sent.borrow()[0].0[8..20].try_into().unwrap();
+            let resp = make_xor_response(&id, bad_ip, bad_port);
+            assert!(stun.on_datagram(server, &resp));
+            assert!(stun.public().is_empty(), "accepted {bad_ip:?}:{bad_port}");
+        }
+
+        // Wrong source port must be ignored without consuming the pending ID.
+        let sent = std::cell::RefCell::new(Vec::new());
+        stun.probe(|d, to| sent.borrow_mut().push((d.to_vec(), to)));
+        let id: TransactionId = sent.borrow()[0].0[8..20].try_into().unwrap();
+        let resp = make_xor_response(&id, [8, 8, 8, 8], 47800);
+        let wrong_port: SocketAddr = "198.51.100.1:9999".parse().unwrap();
+        assert!(stun.on_datagram(wrong_port, &resp));
+        assert!(stun.public().is_empty());
+        assert!(stun.on_datagram(server, &resp));
+        assert_eq!(
+            stun.public(),
+            vec!["8.8.8.8:47800".parse::<SocketAddr>().unwrap()]
+        );
+    }
+
+    #[test]
+    fn probe_falls_back_to_third_server_when_primary_is_silent() {
+        let stun = Stun::new();
+        let s1: SocketAddr = "198.51.100.1:3478".parse().unwrap();
+        let s2: SocketAddr = "198.51.100.2:3478".parse().unwrap();
+        let s3: SocketAddr = "198.51.100.3:3478".parse().unwrap();
+        *stun.servers.lock().unwrap() = vec![s1, s2, s3];
+
+        // No primary answers yet: probes all three.
+        let sent = std::cell::RefCell::new(Vec::new());
+        stun.probe(|d, to| sent.borrow_mut().push((d.to_vec(), to)));
+        assert_eq!(sent.borrow().len(), 3);
+
+        // Once both primary servers answer, steady-state probes only the first two.
+        for (req, srv) in sent.borrow().iter().take(2) {
+            let id: TransactionId = req[8..20].try_into().unwrap();
+            assert!(stun.on_datagram(*srv, &make_xor_response(&id, [1, 1, 1, 1], 47800)));
+        }
+        sent.borrow_mut().clear();
+        stun.probe(|d, to| sent.borrow_mut().push((d.to_vec(), to)));
+        assert_eq!(sent.borrow().len(), 2);
+    }
+
+    #[test]
+    fn malformed_stun_lengths_are_rejected() {
+        let id = [7u8; 12];
+        let mut good = make_xor_response(&id, [1, 1, 1, 1], 47800);
+        assert!(parse_response(&good).is_some());
+        // Trailing garbage byte.
+        good.push(0);
+        assert!(parse_response(&good).is_none());
+        // Non-4-byte-aligned STUN length header.
+        let mut unaligned = make_xor_response(&id, [1, 1, 1, 1], 47800);
+        unaligned[3] = 0x0d;
+        unaligned.push(0);
+        assert!(parse_response(&unaligned).is_none());
+        // Oversized IPv4 XOR-MAPPED-ADDRESS value (len 12 instead of 8).
+        let mut bad_attr = vec![0x01, 0x01, 0x00, 0x10, 0x21, 0x12, 0xa4, 0x42];
+        bad_attr.extend_from_slice(&id);
+        bad_attr.extend_from_slice(&[0x00, 0x20, 0x00, 0x0c]);
+        bad_attr.extend_from_slice(&[0x00, 0x01, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(parse_response(&bad_attr).is_none());
     }
 
     #[test]

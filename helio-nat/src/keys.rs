@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use hkdf::Hkdf;
 use mainline::SigningKey;
 use sha2::Sha256;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::rendezvous::{Kind, Secret};
 
@@ -57,15 +58,15 @@ impl Slot {
         info[0] = kind as u8;
         info[1..].copy_from_slice(&day.to_be_bytes());
         let hk = Hkdf::<Sha256>::new(Some(DERIVATION), secret);
-        let mut okm = [0u8; 32 + SALT_LEN];
-        hk.expand(&info, &mut okm)
+        let mut okm = Zeroizing::new([0u8; 32 + SALT_LEN]);
+        hk.expand(&info, okm.as_mut())
             .expect("48 bytes is within HKDF-SHA256's limit of 8160");
         // One sealing key for all of a secret's slots, so that what binds a
         // record to its slot is the associated data, not the key.
         let mut seal = [0u8; 32];
         hk.expand(b"seal", &mut seal)
             .expect("32 bytes is within HKDF-SHA256's limit of 8160");
-        let seed: [u8; 32] = okm[..32].try_into().expect("32 bytes");
+        let seed = Zeroizing::new(<[u8; 32]>::try_from(&okm[..32]).expect("32 bytes"));
         let signing = SigningKey::from_bytes(&seed);
         Slot {
             kind,
@@ -94,6 +95,12 @@ impl Slot {
         ad[..32].copy_from_slice(&self.public);
         ad[32..].copy_from_slice(&self.salt);
         ad
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.seal.zeroize();
     }
 }
 
@@ -162,16 +169,20 @@ impl Sequence {
 /// This machine's global IPv6 addresses with `port`: reachable without NAT
 /// traversal where the firewall allows (it usually does for replies).
 pub fn global_ipv6(port: u16) -> Vec<std::net::SocketAddr> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V6(v6) if (v6.segments()[0] & 0xE000) == 0x2000 => {
-                Some(std::net::SocketAddr::new(std::net::IpAddr::V6(v6), port))
+    if port == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for iface in if_addrs::get_if_addrs().unwrap_or_default() {
+        let ip = iface.ip();
+        if ip.is_ipv6() && crate::portmap::is_public(ip) {
+            let addr = std::net::SocketAddr::new(ip, port);
+            if !out.contains(&addr) {
+                out.push(addr);
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    out
 }
 
 #[cfg(test)]

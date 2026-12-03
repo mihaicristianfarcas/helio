@@ -113,11 +113,14 @@ impl Client {
 
     pub fn rendezvous_secret(&self) -> Option<[u8; 32]> {
         let h = self.rendezvous_secret.as_deref()?;
-        let bytes: Vec<u8> = (0..h.len())
+        if h.len() != 64 || !h.is_ascii() {
+            return None;
+        }
+        let bytes: Option<Vec<u8>> = (0..64)
             .step_by(2)
-            .filter_map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok())
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).ok())
             .collect();
-        bytes.try_into().ok()
+        bytes?.try_into().ok()
     }
 }
 

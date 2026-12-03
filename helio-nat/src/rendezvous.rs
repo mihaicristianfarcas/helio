@@ -34,7 +34,29 @@ use crate::keys::{utc_day, Sequence, Slot};
 
 /// BEP 44's limit on a value.
 const MAX_VALUE: usize = 1000;
-const MAX_ENDPOINTS: usize = 12;
+/// Maximum endpoints a record carries; capped so a sealed value stays well
+/// inside BEP 44's 1000-byte limit.
+pub const MAX_ENDPOINTS: usize = 12;
+
+/// Keep only endpoints that belong in an internet rendezvous record: public
+/// addresses with a non-zero port, deduplicated and capped to `MAX_ENDPOINTS`.
+/// Unauthenticated STUN replies can name private, loopback or multicast targets;
+/// filtering on both publish and receive prevents probing internal networks.
+pub fn public_endpoints(endpoints: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for &ep in endpoints {
+        if ep.port() == 0 || !crate::portmap::is_public(ep.ip()) {
+            continue;
+        }
+        if !out.contains(&ep) {
+            out.push(ep);
+            if out.len() == MAX_ENDPOINTS {
+                break;
+            }
+        }
+    }
+    out
+}
 
 /// The secret one host shares with one client.
 pub type Secret = [u8; 32];
@@ -120,9 +142,12 @@ impl Record {
         let at_ms = u64::from_le_bytes(b.get(1..9)?.try_into().ok()?);
         let nonce = u64::from_le_bytes(b.get(9..17)?.try_into().ok()?);
         let n = *b.get(17)? as usize;
+        if n > MAX_ENDPOINTS {
+            return None;
+        }
         let mut off = 18;
         let mut endpoints = Vec::with_capacity(n);
-        for _ in 0..n.min(MAX_ENDPOINTS) {
+        for _ in 0..n {
             let ip = match *b.get(off)? {
                 4 => {
                     let o: [u8; 4] = b.get(off + 1..off + 5)?.try_into().ok()?;
@@ -139,6 +164,9 @@ impl Record {
             let port = u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?);
             off += 2;
             endpoints.push(SocketAddr::new(ip, port));
+        }
+        if off != b.len() {
+            return None;
         }
         Some(Record {
             kind,
@@ -293,7 +321,7 @@ impl Rendezvous {
 
 /// How far ahead of the reader's a publisher's clock may be and still be
 /// found: as far as an intent may be old (the host's `INTENT_MAX_AGE`).
-const CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
+pub const CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
 
 /// The UTC days whose slots may hold the newest record, as of `now_ms`,
 /// today's first: yesterday's too (published before midnight, or by a
@@ -301,8 +329,11 @@ const CLOCK_AHEAD_MS: u64 = 10 * 60 * 1000;
 /// (by a clock that far ahead, already in it).
 fn days_to_look(now_ms: u64) -> Vec<u64> {
     let today = utc_day(now_ms);
-    let mut days = vec![today, today.saturating_sub(1)];
-    if utc_day(now_ms + CLOCK_AHEAD_MS) != today {
+    let mut days = vec![today];
+    if today > 0 {
+        days.push(today - 1);
+    }
+    if utc_day(now_ms.saturating_add(CLOCK_AHEAD_MS)) != today {
         days.push(today + 1);
     }
     days
@@ -320,6 +351,47 @@ mod tests {
         assert_eq!(days_to_look(noon), vec![day, day - 1]);
         let late = (day + 1) * 86_400_000 - 5 * 60_000;
         assert_eq!(days_to_look(late), vec![day, day - 1, day + 1]);
+        assert_eq!(days_to_look(0), vec![0]);
+        assert!(!days_to_look(u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn public_endpoints_filters_deduplicates_and_caps() {
+        let mut input: Vec<SocketAddr> = vec![
+            "127.0.0.1:47800".parse().unwrap(),
+            "192.168.1.5:47800".parse().unwrap(),
+            "100.64.0.1:47800".parse().unwrap(),
+            "224.0.0.1:47800".parse().unwrap(),
+            "1.1.1.1:0".parse().unwrap(),
+            "1.1.1.1:47800".parse().unwrap(),
+            "1.1.1.1:47800".parse().unwrap(),
+            "[2606:4700:4700::1111]:47800".parse().unwrap(),
+            "[fe80::1]:47800".parse().unwrap(),
+        ];
+        let filtered = public_endpoints(&input);
+        assert_eq!(
+            filtered,
+            vec![
+                "1.1.1.1:47800".parse::<SocketAddr>().unwrap(),
+                "[2606:4700:4700::1111]:47800".parse().unwrap(),
+            ]
+        );
+        for port in 47801..47830 {
+            input.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), port));
+        }
+        assert_eq!(public_endpoints(&input).len(), MAX_ENDPOINTS);
+    }
+
+    #[test]
+    fn record_decode_rejects_trailing_bytes_and_excess_count() {
+        let r = record(Kind::Host);
+        let mut encoded = r.encode();
+        assert_eq!(Record::decode(&encoded), Some(r));
+        encoded.push(0);
+        assert_eq!(Record::decode(&encoded), None);
+        let mut too_many = vec![0u8; 18];
+        too_many[17] = (MAX_ENDPOINTS + 1) as u8;
+        assert_eq!(Record::decode(&too_many), None);
     }
 
     fn record(kind: Kind) -> Record {
