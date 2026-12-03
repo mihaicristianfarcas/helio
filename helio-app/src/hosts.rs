@@ -187,10 +187,7 @@ impl HelioApp {
             .border_1()
             .border_color(t.card_stroke)
             .cursor_pointer()
-            .hover(|s| {
-                s.bg(t.primary.alpha(if t.dark { 0.05 } else { 0.9 }))
-                    .border_color(t.primary.alpha(0.13))
-            })
+            .hover(|s| s.bg(t.control_hover).border_color(t.primary.alpha(0.13)))
             .active(|s| s.opacity(0.85))
             .when(open_menu, |d| d.border_color(t.primary.alpha(0.18)))
             .on_click(cx.listener(move |this, _, window, cx| this.open(&open, window, cx)))

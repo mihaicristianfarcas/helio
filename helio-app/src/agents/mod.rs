@@ -617,11 +617,7 @@ impl HelioApp {
             .flex()
             .items_center()
             .justify_center()
-            .bg(if can_run {
-                t.accent
-            } else {
-                t.primary.alpha(0.12)
-            })
+            .bg(if can_run { t.accent } else { t.control_hover })
             .child(icon(
                 IconName::ArrowUp,
                 16.0,

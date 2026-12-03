@@ -7,7 +7,11 @@ default. Its look is asides' (`asides-overlay`'s `controls.rs`, which started
 from `helio-ui`): glass the window blurs what is behind it through, warm
 grays in dark mode and white in light mode, one hairline weight, a glass pill
 behind what is selected that slides to the next, settings as cards of rows
-that each say what they do, colour kept for status (green live, amber
+that each say what they do, controls (fields, buttons, choices) in the
+cards' own fill and outline so they look alike on the window and on a card,
+with one solid step above it for what is hovered and what is set in a
+surface (a segmented control's track, a switch turned off, an icon's
+square, a picture's well), colour kept for status (green live, amber
 attention, red danger), and asides' soft blue (`#c2d6f6`) for the one main
 action on a page. Light and dark follow the system
 (`HELIO_APPEARANCE=light|dark` overrides it).

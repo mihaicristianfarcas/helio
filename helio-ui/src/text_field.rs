@@ -1141,9 +1141,9 @@ impl RenderOnce for Field {
                     .px(px(if multiline { 12.0 } else { 8.0 }))
                     .py(px(if multiline { 10.0 } else { 6.0 }))
                     .rounded(px(if multiline { 8.0 } else { Radius::CONTROL }))
-                    .bg(t.field)
+                    .bg(t.control)
                     .border_1()
-                    .border_color(t.field_stroke)
+                    .border_color(t.control_stroke)
                     .when(focused && crate::focus::keyboard_focus(), |d| {
                         d.child(crate::focus::focus_ring(t, Radius::CONTROL, 2.0))
                     })

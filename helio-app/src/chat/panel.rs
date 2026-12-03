@@ -381,7 +381,7 @@ impl HelioApp {
                     .overflow_hidden()
                     .border_2()
                     .border_color(if on { t.accent } else { t.card_stroke })
-                    .bg(t.primary.alpha(0.04))
+                    .bg(t.control_hover)
                     .cursor_pointer()
                     .when(!on, |d| d.hover(|st| st.border_color(t.primary.alpha(0.3))))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -451,7 +451,7 @@ impl HelioApp {
                                     .h(px(pic_h))
                                     .rounded(px(Radius::CARD))
                                     .overflow_hidden()
-                                    .bg(t.primary.alpha(0.04))
+                                    .bg(t.control_hover)
                                     .border_1()
                                     .border_color(t.card_stroke)
                                     .child(picture),
