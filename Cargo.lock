@@ -993,7 +993,7 @@ dependencies = [
 [[package]]
 name = "boringtun"
 version = "0.7.0"
-source = "git+https://github.com/mihaicristianfarcas/pq-boringtun?rev=ebe161788413ca5c244e5cfd1d2db9753db6a3a0#ebe161788413ca5c244e5cfd1d2db9753db6a3a0"
+source = "git+https://github.com/mihaicristianfarcas/pq-boringtun?rev=ba32aad406705715d870f887fe77a3e5a8d1a886#ba32aad406705715d870f887fe77a3e5a8d1a886"
 dependencies = [
  "aead",
  "base64 0.13.1",
