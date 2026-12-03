@@ -61,6 +61,19 @@ struct Seen {
     on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
+/// Wakes a thread parked in [`HeadlessSession::wait_seen`].
+#[derive(Clone)]
+pub struct SessionWaker(Arc<(Mutex<Seen>, Condvar)>);
+
+impl SessionWaker {
+    pub fn wake(&self) {
+        // Lock briefly so a waiter checking external state (such as `Waits`)
+        // under the same mutex cannot miss this notification.
+        let _guard = self.0 .0.lock();
+        self.0 .1.notify_all();
+    }
+}
+
 pub struct HeadlessSession {
     stream: Stream,
     pub frames: Arc<FrameStore>,
@@ -307,6 +320,52 @@ impl HeadlessSession {
     pub fn close(mut self) {
         self.stream.stop();
     }
+
+    /// A handle that wakes any thread parked in [`HeadlessSession::wait_seen`].
+    pub fn waker(&self) -> SessionWaker {
+        SessionWaker(self.seen.clone())
+    }
+
+    /// Wait on the session's event condvar until `decide` returns `Some(T)` or
+    /// `deadline` passes. When `poll_cap` is `Some`, wakes at least that often
+    /// to let `decide` re-check external state (such as a parent PID).
+    pub fn wait_seen<T>(
+        &self,
+        deadline: Instant,
+        poll_cap: Option<Duration>,
+        mut decide: impl FnMut(Option<AgentState>, Option<&str>) -> Option<T>,
+    ) -> Option<T> {
+        wait_seen_on(&self.seen, deadline, poll_cap, |agent, ended| {
+            let ended =
+                ended.or_else(|| (!self.stream.is_running()).then_some("The session ended."));
+            decide(agent, ended)
+        })
+    }
+}
+
+fn wait_seen_on<T>(
+    seen: &(Mutex<Seen>, Condvar),
+    deadline: Instant,
+    poll_cap: Option<Duration>,
+    mut decide: impl FnMut(Option<AgentState>, Option<&str>) -> Option<T>,
+) -> Option<T> {
+    let (lock, cond) = seen;
+    let mut s = lock.lock();
+    loop {
+        let ended = s.ended.as_ref().map(|(r, _)| r.as_str());
+        if let Some(out) = decide(s.agent, ended) {
+            return Some(out);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        let until = match poll_cap {
+            Some(cap) => (now + cap).min(deadline),
+            None => deadline,
+        };
+        cond.wait_until(&mut s, until);
+    }
 }
 
 #[cfg(test)]
@@ -319,5 +378,64 @@ mod tests {
         assert!(said.starts_with("gaming-pc did not answer this device's AI agent."));
         assert!(said.contains("`helio pair-agent gaming-pc`"));
         assert_ne!(said, helio_client::stream::NO_ANSWER);
+    }
+
+    #[test]
+    fn wait_seen_wakes_immediately_on_agent_state_and_waker() {
+        let seen: Arc<(Mutex<Seen>, Condvar)> = Arc::default();
+        let waker = SessionWaker(seen.clone());
+        let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // 1. Waker wakes an in-flight wait immediately.
+        let started = Instant::now();
+        let flag = interrupted.clone();
+        let w = waker.clone();
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            flag.store(true, std::sync::atomic::Ordering::Release);
+            w.wake();
+        });
+        let got = wait_seen_on(
+            &seen,
+            Instant::now() + Duration::from_secs(5),
+            None,
+            |_, _| {
+                interrupted
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    .then_some("interrupted")
+            },
+        );
+        setter.join().unwrap();
+        assert_eq!(got, Some("interrupted"));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "waker wait took {:?}",
+            started.elapsed()
+        );
+
+        // 2. AgentState update wakes immediately.
+        let started = Instant::now();
+        let seen2 = seen.clone();
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            seen2.0.lock().agent = Some(AgentState {
+                flags: 0,
+                watchers: 0,
+            });
+            seen2.1.notify_all();
+        });
+        let got = wait_seen_on(
+            &seen,
+            Instant::now() + Duration::from_secs(5),
+            None,
+            |agent, _| agent.filter(|a| a.agent_may_act()),
+        );
+        setter.join().unwrap();
+        assert!(got.is_some());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "agent update wait took {:?}",
+            started.elapsed()
+        );
     }
 }
