@@ -8,10 +8,10 @@
 //! program without a window is simply terminated. A hidden top-level window
 //! gets `WM_QUERYENDSESSION` / `WM_ENDSESSION` instead.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use parking_lot::{Condvar, Mutex};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::host::Host;
 
 static HOST: OnceLock<Arc<Host>> = OnceLock::new();
-static STOPPED: AtomicBool = AtomicBool::new(false);
+static STOPPED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
 
 /// Windows allows about 5 s for `WM_ENDSESSION` before it ends the process.
 const ALLOWED: Duration = Duration::from_secs(4);
@@ -41,7 +41,8 @@ pub fn watch(host: Arc<Host>) {
 
 /// The host has wound down: a pending `WM_ENDSESSION` may return.
 pub fn stopped() {
-    STOPPED.store(true, Ordering::Release);
+    *STOPPED.0.lock() = true;
+    STOPPED.1.notify_all();
 }
 
 unsafe fn run() {
@@ -106,12 +107,44 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+fn wait_on(flag: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let mut stopped = flag.0.lock();
+    while !*stopped {
+        if flag.1.wait_until(&mut stopped, deadline).timed_out() {
+            return *stopped;
+        }
+    }
+    true
+}
+
 fn end_stream() {
     let Some(host) = HOST.get() else { return };
     tracing::info!("Windows is shutting down or signing out; ending the stream first");
     host.shutdown();
-    let started = Instant::now();
-    while !STOPPED.load(Ordering::Acquire) && started.elapsed() < ALLOWED {
-        std::thread::sleep(Duration::from_millis(20));
+    wait_on(&STOPPED, ALLOWED);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_on_wakes_immediately_when_stopped_is_signalled() {
+        let flag = Arc::new((Mutex::new(false), Condvar::new()));
+        let t0 = Instant::now();
+        let f = flag.clone();
+        let setter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            *f.0.lock() = true;
+            f.1.notify_all();
+        });
+        assert!(wait_on(&flag, Duration::from_secs(5)));
+        setter.join().unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "endsession wait took {:?}",
+            t0.elapsed()
+        );
     }
 }
