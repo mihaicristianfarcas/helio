@@ -638,7 +638,7 @@ impl HelioApp {
                     .items_center()
                     .gap(px(6.0))
                     .px(px(4.0))
-                    .text_size(px(Type::META + 0.5))
+                    .text_size(px(Type::DETAIL))
                     .text_color(t.ink(Ink::ATTENTION))
                     .child(icon(IconName::Warning, 12.0, t.ink(Ink::ATTENTION)))
                     .child(format!("{}: {}.", short(p), why.trim_end_matches('.')))

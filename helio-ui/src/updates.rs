@@ -60,7 +60,7 @@ pub fn notice(app: &UpdateApp, status: &Status, t: Theme) -> Option<Stateful<gpu
             .items_center()
             .gap(px(8.0))
             .rounded(px(Radius::ROW))
-            .text_size(px(12.0))
+            .text_size(px(Type::SMALL))
             .text_color(tint)
             .cursor_pointer()
             .hover(|s| s.bg(t.hover))
@@ -170,7 +170,7 @@ fn said(app: &UpdateApp, status: &Status) -> Said {
 /// A sheet's title, as Helio's and Helio Host's own sheets set theirs.
 fn sheet_title(text: impl Into<SharedString>, t: Theme) -> gpui::Div {
     div()
-        .text_size(px(17.0))
+        .text_size(px(Type::HEADING))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.primary)
         .child(text.into())
@@ -368,7 +368,7 @@ pub fn sheet_body(
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .font_family(crate::mono_font())
-                            .text_size(px(12.0))
+                            .text_size(px(Type::SMALL))
                             .child(command),
                     )
                     .child(

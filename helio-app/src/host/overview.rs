@@ -168,7 +168,7 @@ impl HostPages {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .font_family(helio_ui::mono_font())
-                                .text_size(px(12.0))
+                                .text_size(px(Type::SMALL))
                                 .text_color(t.primary.alpha(0.86))
                                 .child(e.text),
                         )
@@ -367,13 +367,13 @@ impl HostPages {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(Type::META + 0.5))
+                                            .text_size(px(Type::DETAIL))
                                             .text_color(t.tertiary)
                                             .child(meta),
                                     )
                                     .children(agent_line.map(|l| {
                                         div()
-                                            .text_size(px(Type::META + 0.5))
+                                            .text_size(px(Type::DETAIL))
                                             .text_color(t.secondary)
                                             .child(l)
                                     })),

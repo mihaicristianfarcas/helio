@@ -1,7 +1,7 @@
 //! The host's log, following its end.
 
 use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context};
-use helio_ui::{button, IconName, Ink, Metrics, Radius, Theme};
+use helio_ui::{button, IconName, Ink, Metrics, Radius, Theme, Type};
 
 use super::HostPages;
 
@@ -112,7 +112,7 @@ impl HostPages {
                             .bg(t.card)
                             .p(px(12.0))
                             .font_family(helio_ui::mono_font())
-                            .text_size(px(11.0))
+                            .text_size(px(Type::META))
                             .line_height(px(16.0))
                             .when(empty, |d| {
                                 d.child(div().text_color(t.tertiary).child("Reading the log…"))

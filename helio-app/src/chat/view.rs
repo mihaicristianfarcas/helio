@@ -50,7 +50,7 @@ pub(super) fn action_row(a: &Act, t: Theme) -> impl IntoElement {
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .font_family(helio_ui::mono_font())
-                .text_size(px(11.5))
+                .text_size(px(Type::DETAIL))
                 .text_color(t.primary.alpha(0.78))
                 .child(a.text.clone()),
         )
@@ -378,7 +378,7 @@ impl HelioApp {
                                 .items_center()
                                 .gap(px(8.0))
                                 .py(px(3.0))
-                                .text_size(px(Type::META + 0.5))
+                                .text_size(px(Type::DETAIL))
                                 .text_color(t.tertiary)
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(t.secondary))
@@ -437,7 +437,7 @@ impl HelioApp {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .text_size(px(Type::META + 0.5))
+                    .text_size(px(Type::DETAIL))
                     .text_color(t.tertiary)
                     .child(icon(IconName::Clock, 12.0, t.quaternary))
                     .child(text.clone())
@@ -483,7 +483,7 @@ impl HelioApp {
                         .when(!q.why.is_empty(), |d| {
                             d.child(
                                 div()
-                                    .text_size(px(Type::META + 0.5))
+                                    .text_size(px(Type::DETAIL))
                                     .line_height(px(17.0))
                                     .text_color(t.secondary)
                                     .child(q.why.clone()),
@@ -531,7 +531,7 @@ impl HelioApp {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .text_size(px(Type::META + 0.5))
+                        .text_size(px(Type::DETAIL))
                         .text_color(t.tertiary)
                         .child(spinner(
                             ElementId::Name(format!("chat-{id}-working").into()),
@@ -680,7 +680,7 @@ impl HelioApp {
                     .items_center()
                     .gap(px(5.0))
                     .rounded(px(Radius::CONTROL))
-                    .text_size(px(12.0))
+                    .text_size(px(Type::SMALL))
                     .text_color(if ask { t.accent } else { t.tertiary })
                     .when(ask, |d| d.bg(t.accent.alpha(0.12)))
                     .when(!busy, |d| {

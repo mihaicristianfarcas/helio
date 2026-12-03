@@ -444,7 +444,7 @@ impl HostPages {
             .gap(px(10.0))
             .child(
                 div()
-                    .text_size(px(17.0))
+                    .text_size(px(Type::HEADING))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )

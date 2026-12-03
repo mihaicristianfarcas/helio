@@ -1094,7 +1094,7 @@ pub fn page_body(
 
 pub fn sheet_title(text: impl Into<SharedString>, t: Theme) -> gpui::Div {
     div()
-        .text_size(px(17.0))
+        .text_size(px(Type::HEADING))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(t.primary)
         .child(text.into())

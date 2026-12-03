@@ -263,7 +263,7 @@ impl Render for Tooltip {
             .border_1()
             .border_color(t.floating_stroke)
             .shadow(lift(0.25))
-            .text_size(px(Type::META + 0.5))
+            .text_size(px(Type::DETAIL))
             .text_color(t.secondary)
             .child(self.text.clone());
         fade_in(tip, "tooltip", 0.0)
@@ -449,7 +449,7 @@ impl RenderOnce for Segmented {
                     .rounded(px(Radius::CONTROL - 1.0))
                     .border_1()
                     .border_color(CLEAR)
-                    .text_size(px(12.0))
+                    .text_size(px(Type::SMALL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if on { t.primary } else { t.secondary })
                     .when(!on, |d| {
@@ -721,7 +721,7 @@ impl RenderOnce for Select {
                 d.bg(t.control).border_1().border_color(t.control_stroke)
             })
             .when(chip && fade.is_open(), |d| d.bg(t.hover))
-            .text_size(px(12.0))
+            .text_size(px(Type::SMALL))
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
             .when_some(self.leading, |d, name| d.child(icon(name, 13.0, ink)))
@@ -1380,7 +1380,7 @@ pub fn kbd(keys: impl Into<SharedString>, t: Theme) -> Div {
         .border_1()
         .border_color(t.control_stroke)
         .bg(t.control)
-        .text_size(px(Type::META + 0.5))
+        .text_size(px(Type::DETAIL))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.secondary)
         .child(keys.into())
@@ -1398,7 +1398,7 @@ pub fn stat(value: impl Into<SharedString>, label: impl Into<SharedString>, t: T
         .py(px(10.0))
         .child(
             div()
-                .text_size(px(18.0))
+                .text_size(px(Type::FIGURE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.primary)
                 .child(value.into()),
@@ -1438,7 +1438,7 @@ fn notice_with(glyph: AnyElement, tint: Rgba, text: impl Into<SharedString>, t: 
         .py(px(9.0))
         .rounded(px(Radius::ROW))
         .bg(tint.alpha(if t.dark { 0.10 } else { 0.09 }))
-        .text_size(px(12.0))
+        .text_size(px(Type::SMALL))
         .line_height(px(17.0))
         .text_color(t.primary.opacity(if t.dark { 0.88 } else { 0.8 }))
         .child(div().pt(px(1.0)).child(glyph))
@@ -1692,7 +1692,7 @@ impl RenderOnce for Stepper {
             .min_w(px(56.0))
             .flex()
             .justify_center()
-            .text_size(px(12.0))
+            .text_size(px(Type::SMALL))
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.primary)
             .child(value.to_string());

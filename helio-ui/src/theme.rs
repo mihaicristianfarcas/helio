@@ -68,9 +68,26 @@ pub struct Type;
 
 impl Type {
     pub const META: f32 = 11.0;
+    /// The small print that must still read at a glance: a step's line, a
+    /// chip, a figure's name.
+    pub const DETAIL: f32 = 11.5;
+    /// Notices, the sidebar's foot, what explains a control under it.
+    pub const SMALL: f32 = 12.0;
+    /// A name in a dense list: a device's, a panel's rows.
+    pub const LABEL: f32 = 12.5;
     pub const BODY: f32 = 13.0;
     pub const TITLE: f32 = 15.0;
+    /// A figure read at a glance (a session's frames, its bitrate).
+    pub const FIGURE: f32 = 18.0;
+    /// A sheet's title.
+    pub const HEADING: f32 = 17.0;
     pub const DISPLAY: f32 = 22.0;
+    /// The welcome's title, the one line setup opens on, and the lines
+    /// under it.
+    pub const WELCOME: f32 = 28.0;
+    pub const WELCOME_BODY: f32 = 14.0;
+    /// A PIN's digits, each in its own box, read from across a desk.
+    pub const PIN: f32 = 34.0;
     pub const MEDIUM: FontWeight = FontWeight::MEDIUM;
     pub const SEMIBOLD: FontWeight = FontWeight::SEMIBOLD;
 }
