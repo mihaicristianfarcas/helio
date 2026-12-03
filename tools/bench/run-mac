@@ -37,9 +37,11 @@
 #   HELIO_HOST_NAME     the host's name in Helio
 #   MOONLIGHT_SUNSHINE, MOONLIGHT_APOLLO   the host's name in Moonlight for each
 # Optional: BENCH_CLICKS (40), BENCH_SECONDS (20), BENCH_WARMUP (5);
-# BENCH_PHASES, the scenes to run, of `flash,counter,noise` (all three), or
-# `film`: the flash scene with bench-probe's `film` clicks (the Caps Lock LED
-# lights with each), for a camera, nothing recording the screen; it speaks
+# BENCH_PHASES, the scenes to run, of `flash,counter,noise` (all three),
+# `unrecorded` (the counter scene for BENCH_SECONDS with nothing recording the
+# screen, so client-side stats are read without ScreenCaptureKit), or `film`:
+# the flash scene with bench-probe's `film` clicks (the Caps Lock LED lights
+# with each), for a camera, nothing recording the screen; it speaks
 # BENCH_FILM_CUE before the clicks and "Stop filming" after;
 # BENCH_CAP=1, the scenes that draw continuously capped at the stream's rate;
 # BENCH_FLASH_FPS=1, the flash scene drawn every refresh (a click in a game)
@@ -112,12 +114,24 @@ bounded_wait() {
 # GPU's load, once a second while `$1` runs.
 sample_client() {
     while kill -0 "$1" 2>/dev/null; do
-        local dec gpu
+        local dec gpu dec_stat
         dec=$(pgrep -x VTDecoderXPCService | head -1)
+        if [ -n "$dec" ]; then
+            dec_stat=$(ps -o %cpu=,rss= -p "$dec" 2>/dev/null | awk '{print $1","$2}')
+        else
+            dec_stat=","
+        fi
         gpu=$(ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1 | cut -d= -f2)
-        echo "$(now),$(ps -o %cpu=,rss= -p "$cpid" | awk '{print $1","$2}'),$(ps -o %cpu=,rss= -p "${dec:-1}" 2>/dev/null | awk '{print $1","$2}'),${gpu:-}"
+        echo "$(now),$(ps -o %cpu=,rss= -p "$cpid" | awk '{print $1","$2}'),${dec_stat:-,},${gpu:-}"
         sleep 1
     done
+}
+# Accumulated CPU time (user + system, ps -o time=) of `$1` at a phase edge:
+# unlike `ps -o %cpu=` (a decaying average that bleeds in the phase before),
+# before/after deltas give the exact % of a core spent in that phase.
+client_cpu_mark() {
+    local phase=$1 label=$2
+    echo "$label,$(now),$(ps -o time= -p "$cpid" 2>/dev/null | tr -d ' ')" >>"$out/client-$phase-cpu.txt"
 }
 # Bytes in per second on BENCH_IFACE while `cmd...` runs, appended to wire.csv.
 counted() {
@@ -184,7 +198,11 @@ else
         sleep 0.5
     done
 fi
-"$client" "${args[@]}" >"$out/client.log" 2>&1 &
+if [ "$stack" = helio ] && [[ $phases == *" unrecorded "* ]] && [ -z "${RUST_LOG:-}" ]; then
+    RUST_LOG=info,helio_client::stats=debug "$client" "${args[@]}" >"$out/client.log" 2>&1 &
+else
+    "$client" "${args[@]}" >"$out/client.log" 2>&1 &
+fi
 cpid=$!
 started=$(now)
 if [ "$stack" = helio ]; then
@@ -226,21 +244,35 @@ if [[ $phases == *" film "* ]]; then
     say "Stop filming"
 fi
 
+if [[ $phases == *" unrecorded "* ]]; then
+    scene --scene counter --fps $F --monitor "${W}x${H}@$F" $scene_extra --log $runs\\$tag-unrecorded-scene.csv
+    sleep 3
+    client_cpu_mark unrecorded before
+    sample_client "$cpid" >"$out/client-unrecorded.csv" & s0=$!
+    counted unrecorded sleep "$secs"
+    kill "$s0" 2>/dev/null
+    client_cpu_mark unrecorded after
+fi
+
 if [[ $phases == *" counter "* ]]; then
     scene --scene counter --fps $F --monitor "${W}x${H}@$F" $scene_extra --log $runs\\$tag-counter-scene.csv
     sleep 3
+    client_cpu_mark counter before
     sample_client "$cpid" >"$out/client-counter.csv" & s1=$!
     counted counter "$probe" frames "$secs" "$W:$H" "$out/counter.csv" | tee "$out/counter.txt"
     kill "$s1" 2>/dev/null
+    client_cpu_mark counter after
 fi
 
 if [[ $phases == *" noise "* ]]; then
     scene --scene noise --fps $F --monitor "${W}x${H}@$F" $scene_extra --log $runs\\$tag-noise-scene.csv
     sleep 3
+    client_cpu_mark noise before
     host sample "$secs" "$runs\\$tag-host-noise.csv" >/dev/null & h1=$!
     sample_client "$cpid" >"$out/client-noise.csv" & s2=$!
     counted noise "$probe" frames "$secs" "$W:$H" "$out/noise.csv" | tee "$out/noise.txt"
     kill "$s2" 2>/dev/null
+    client_cpu_mark noise after
     wait "$h1"
 fi
 [ -n "${BENCH_IMPAIR:-}" ] && "$root/tools/bench/impair" clear >>"$out/impair.txt" 2>&1
@@ -259,7 +291,7 @@ fi
 bounded_wait "$cpid" 20; echo "client exit $?" >>"$out/meta.txt"
 host unscene >/dev/null
 [ -n "${BENCH_HOST_MODE_AFTER:-}" ] && host mode "$BENCH_HOST_MODE_AFTER" >/dev/null
-for f in flash-scene film-scene counter-scene noise-scene host-noise; do
+for f in flash-scene film-scene unrecorded-scene counter-scene noise-scene host-noise; do
     ph=${f#host-}; ph=${ph%-scene}
     case $phases in *" $ph "*) host_file "$tag-$f.csv" ;; esac
 done

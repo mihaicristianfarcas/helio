@@ -20,8 +20,7 @@
 // - Frames come from ScreenCaptureKit, each with the time the WindowServer
 //   displayed it (SCStreamFrameInfo.displayTime, mach time). That is the time
 //   the frame was composited, a constant scanout and panel delay before
-//   light: the same for every stack on this Mac, and measured once with a
-//   camera (docs/benchmarks.md).
+//   light, the same for every stack on this Mac.
 // - A click counts when the screen was dark when it was posted, so one
 //   click's flash is never taken for the next's. The summary says why each
 //   skipped click was skipped, and every captured frame's brightness goes
@@ -29,7 +28,8 @@
 //   that skipped more would be measured on fewer, and other, clicks.
 // - Capturing the screen can make macOS composite a full-screen window it
 //   would otherwise hand straight to the display, and that applies equally
-//   to every stack; the camera runs show what it changes.
+//   to every stack (though a client can react differently to compositing; see
+//   docs/benchmarks.md).
 //
 // - `film` is for the direct path: nothing records the screen, so macOS
 //   hands the full-screen stream straight to the display. Each click lights

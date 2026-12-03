@@ -1,0 +1,11 @@
+# Unrecorded frames-shown check: the counter scene for 20 s with nothing
+# recording the screen (no ScreenCaptureKit). Helio logs per-second stats
+# (received, decoded, shown); Moonlight ends its log with Global video stats.
+# Compare against the host's scene log to see whether any stack drops frames
+# when the screen is not recorded. Helio at equal wire (EQ).
+apollo   1920x1080@60  20000 vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
+sunshine 1920x1080@60  20000 vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
+helio    1920x1080@60  EQ    vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
+apollo   2560x1440@120 57000 vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
+sunshine 2560x1440@120 57000 vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
+helio    2560x1440@120 EQ    vsync nopacing BENCH_PHASES=unrecorded BENCH_TAG=unrec
