@@ -100,6 +100,11 @@ impl HelioApp {
                                     (codex login). Helio gives it only the host's tools: no \
                                     shell, no files, no browser."
                             }
+                            Provider::Antigravity => {
+                                "Antigravity CLI runs with your Google sign-in (run agy \
+                                    once). Helio gives it only the host's tools: no shell, no \
+                                    files, no browser."
+                            }
                             _ => {
                                 "Claude Code runs with your Claude sign-in (run claude \
                                     once). Helio gives it only the host's tools: no shell, no \

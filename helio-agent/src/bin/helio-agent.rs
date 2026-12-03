@@ -4,6 +4,7 @@
 //!   helio-agent mcp install APP ... | --all      the MCP server in other agents' settings
 //!   helio-agent mcp uninstall APP ... | --all    (claude-code, codex, opencode, ...)
 //!   helio-agent mcp status
+//!   helio-agent mcp agy-hook                     Antigravity CLI's hook in a Helio run (agy runs it)
 //!   helio-agent identity                         the agent's public keys (for `helio host add-client --agent`)
 //!   helio-agent hosts                            hosts the agent is paired with
 //!   helio-agent add-host NAME ADDR X25519 MLKEM  pair the agent by hand (see `helio host identity`)
@@ -285,7 +286,7 @@ fn run(args: &[String]) -> ExitCode {
                 Some(p) => settings.provider = p,
                 None => {
                     eprintln!(
-                        "providers: codex, claude-code, anthropic, openai, openrouter, custom"
+                        "providers: codex, claude-code, antigravity, anthropic, openai, openrouter, custom"
                     );
                     return ExitCode::FAILURE;
                 }

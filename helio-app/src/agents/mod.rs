@@ -102,6 +102,7 @@ impl AgentsState {
                 let text = f.read(cx).text().trim().to_string();
                 match this.agents.settings.provider {
                     Provider::Codex => this.agents.settings.codex_path = text,
+                    Provider::Antigravity => this.agents.settings.antigravity_path = text,
                     _ => this.agents.settings.claude_path = text,
                 }
                 this.agents.save_settings();
@@ -177,6 +178,7 @@ impl AgentsState {
     fn sync_program(&mut self, cx: &mut Context<HelioApp>) {
         let path = match self.settings.provider {
             Provider::Codex => self.settings.codex_path.clone(),
+            Provider::Antigravity => self.settings.antigravity_path.clone(),
             _ => self.settings.claude_path.clone(),
         };
         self.program.update(cx, |f, cx| f.set_text(path, cx));

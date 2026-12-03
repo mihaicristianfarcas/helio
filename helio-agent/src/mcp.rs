@@ -1036,6 +1036,10 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
     ) {
         return crate::install::cli(args);
     }
+    // Antigravity CLI's hook in a Helio run (see `providers::antigravity`).
+    if args.first().map(String::as_str) == Some("agy-hook") {
+        return crate::providers::antigravity::hook_main();
+    }
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(false)

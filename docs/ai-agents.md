@@ -96,6 +96,7 @@ menu):
 |---|---|---|
 | Codex (ChatGPT plan) | `codex exec`, with Helio's tools only | Codex installed, `codex login` with ChatGPT |
 | Claude Code (Claude plan) | `claude -p`, with Helio's tools only | Claude Code installed and signed in |
+| Antigravity CLI (Google plan) | `agy -p`, with Helio's tools only | Antigravity CLI installed and signed in (run `agy` once) |
 | Anthropic API key | Helio drives Claude's computer toolset itself | a key (`ANTHROPIC_API_KEY`, or saved in Agent setup) |
 | OpenAI API key | Helio drives OpenAI's computer tool itself | a key (`OPENAI_API_KEY`, or saved) |
 | OpenRouter API key | the actions offered as functions | a key; any model with tools and images (`:free` models cost nothing) |
@@ -108,14 +109,21 @@ a gateway or proxy, as the makers' SDKs allow.
 
 **What is kept.** Helio keeps sessions in memory only; each has a working
 folder under `agent/conversations/` in Helio's data folder that is removed
-when it ends. Codex and Claude Code keep a session's thread themselves,
-screenshots included — that is how the next turn resumes it (Codex under
-`~/.codex/sessions/`, Claude Code under `~/.claude/projects/`) — and ending
-the session does not remove those. One-off runs (`helio-agent run`) keep
-nothing: a run's working folder, under `agent/runs/`, is removed when the
-run ends (a run that Helio did not see end, because it crashed or was
-killed, keeps its folder until you delete it). Both folders hold the screenshots and what the agent did and
-asked you about, so on macOS and Linux they are readable only by you.
+when it ends. Codex, Claude Code and Antigravity CLI keep a session's
+thread themselves, screenshots included — that is how the next turn resumes
+it (Codex under `~/.codex/sessions/`, Claude Code under
+`~/.claude/projects/`, Antigravity CLI under `~/.gemini/antigravity-cli/`)
+— and ending the session does not remove those. One-off runs (`helio-agent
+run`) keep nothing of Helio's: a run's working folder, under `agent/runs/`,
+is removed when the run ends, and Codex and Claude Code are told not to
+keep the run. Antigravity CLI has no such switch: it keeps every run's
+conversation and screenshots in `~/.gemini/antigravity-cli/`. `agy
+conversations clean` removes conversations; in agy 1.5.21 it leaves their
+screenshots, in the `brain/` folder beside them. (A run that Helio did not
+see end, because it crashed or was killed, keeps its folder until you
+delete it.) Both of Helio's folders hold the screenshots and what the agent
+did and asked you about, so on macOS and Linux they are readable only by
+you.
 Whatever the provider, the screenshots go to the model's maker as
 the model's input; with screen checks on, they also go to Cloudflare.
 
@@ -337,7 +345,8 @@ the wait, the action fails and the model is told to stop and report.
 **Helio is the tool, not the agent.** Models change every month, and
 people already pay for some: a subscription through the maker's own program,
 or a key. A subscription is only ever used through that program (Codex,
-Claude Code), as its terms want; Helio never reads their credentials.
+Claude Code, Antigravity CLI), as its terms want; Helio never reads their
+credentials.
 
 **An agent is a client of its own.** It pairs with a separate key, and the
 role is sealed with the PIN's key, so the host knows it by key rather than
@@ -374,15 +383,28 @@ functions map onto the same code.
 **The MCP server is written here** (JSON-RPC over stdio), not taken from an
 SDK: the protocol is small, the Rust SDKs change fast, and nothing but
 protocol may reach stdout. It answers protocol versions 2024-11-05 to
-2025-11-25. A session lends it to Codex and Claude Code over HTTP on
-127.0.0.1 instead, with a token of its own
+2025-11-25. A session lends it to Codex, Claude Code and Antigravity CLI
+over HTTP on 127.0.0.1 instead, with a token of its own
 ([SECURITY.md](../SECURITY.md#the-model) says what that exposes).
 
 **The CLI agents run with Helio's tools and nothing else.** Codex runs
 with its shell, its own computer use, browser, apps, plugins and sub-agents
 off, without the user's Codex config, in an empty directory with a
 read-only sandbox; Claude Code with no built-in tools, only Helio's, and
-a strict MCP config. Neither can touch the client machine, only the host.
+a strict MCP config. Antigravity CLI has no switch for its tools, so it
+runs as a custom agent of Helio's, in a working folder of its own: the
+agent has Helio's prompt in place of agy's and, of agy's tools, only
+`read_file`, which agy needs to show the model a screenshot (signed in
+with a Google account, it hands the model an MCP tool's image as a file,
+for Claude and Gemini models alike). Helio's server is offered
+under a name of its own (`helio_run`, as a server you added as `helio`
+would win over it), and the run's settings allow that server's tools and
+reading in agy's own folder, nothing else. A hook, Helio itself
+(`Helio mcp agy-hook`), refuses the few built-in tools a custom agent
+keeps (two of them read your other MCP servers without asking), and lets
+`read_file` open only the screenshots of that conversation. None of the
+three can touch the client machine, beyond agy opening the screenshots it
+saved: only the host.
 
 **The API loops follow each API's own shape**: Anthropic's computer toolset
 with adaptive thinking and prompt caching over an append-only history;
@@ -473,9 +495,10 @@ It does not protect against:
   With the key, a program of its own can act without a word in the log,
   and inject input without a break so that someone at the host does not
   hold it (rules 4 and 8). Unpair the device on the host.
-- **An agent outside Helio's runner with other tools.** Claude Code or Codex
-  run interactively with Helio added as an MCP server still have their
-  shell on the client machine; that is their sandbox's business.
+- **An agent outside Helio's runner with other tools.** Claude Code, Codex
+  or Antigravity CLI run interactively with Helio added as an MCP server
+  still have their shell on the client machine; that is their sandbox's
+  business.
 - **What an agent does within its permissions.** It is a real computer. Use
   See only for looking, Only while watched for the first runs, and prefer a
   host account without administrator rights for agents' work.
@@ -493,6 +516,15 @@ Linux container desktop: a keyboard-only agent (clicks refused with the
 reason, typing done), an agent that may act only while watched (its action
 waited 9 s for a watcher, then went on), See only, turned away, and a
 person whose watching was refused, then taken away mid-watch.
+Antigravity CLI 1.5.21 on a Mac, signed in with a Google account,
+against the Windows host: with Claude Sonnet 5.5, a run (it saw the
+screen in its screenshots, opened Start and closed it) and a two-turn
+session (the second turn resumed the first and remembered it); with
+agy's default model (Gemini 4 Neon), a run that took a screenshot and
+described the screen. Its hook's decisions (a screenshot
+of the conversation opened; another file, a link, `..`, another
+conversation's screenshot and the other built-in tools refused) are
+unit-tested on macOS and Windows.
 
 Not verified yet:
 
@@ -510,6 +542,9 @@ Not verified yet:
   and Antigravity CLI connect to it).
 - Sessions with Claude Code (`--session-id`, then `--resume`) and with an
   API key's model: built, not run.
+- Antigravity CLI on a Windows or Linux client: the runner and its hook's
+  launcher (a `.cmd` file on Windows) are unit-tested, and agy has not run
+  there.
 - The screen checks against Cloudflare's API: the requests and answers are
   unit-tested against a local stand-in, and clef has not judged a real
   screen yet.
