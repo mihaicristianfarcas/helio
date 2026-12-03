@@ -3,8 +3,7 @@
 One app, Helio, with one window, drawn with
 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), Zed's UI
 framework. Everyone gets the client; hosting is a switch in it, off by
-default. Its look is asides' (`asides-overlay`'s `controls.rs`, which started
-from `helio-ui`): glass the window blurs what is behind it through, warm
+default. Its look: glass the window blurs what is behind it through, warm
 grays in dark mode and white in light mode, one hairline weight, a glass pill
 behind what is selected that slides to the next, settings as cards of rows
 that each say what they do, controls (fields, buttons, choices) in the
@@ -12,7 +11,7 @@ cards' own fill and outline so they look alike on the window and on a card,
 with one solid step above it for what is hovered and what is set in a
 surface (a segmented control's track, a switch turned off, an icon's
 square, a picture's well), colour kept for status (green live, amber
-attention, red danger), and asides' soft blue (`#c2d6f6`) for the one main
+attention, red danger), and a soft blue (`#c2d6f6`) for the one main
 action on a page. Light and dark follow the system
 (`HELIO_APPEARANCE=light|dark` overrides it).
 
@@ -43,7 +42,7 @@ action on a page. Light and dark follow the system
 
 | System | Window | Surfaces |
 |---|---|---|
-| macOS | `WindowBackgroundAppearance::Blurred`: an `NSVisualEffectView` under GPUI's view blurs what is behind the window; GPUI's Metal pipelines blend alpha "over" (`glass::blend_alpha_over`), so what fades in over the glass never hides the blur first | The theme's tints over the blur, exactly asides' |
+| macOS | `WindowBackgroundAppearance::Blurred`: an `NSVisualEffectView` under GPUI's view blurs what is behind the window; GPUI's Metal pipelines blend alpha "over" (`glass::blend_alpha_over`), so what fades in over the glass never hides the blur first | The theme's tints over the blur |
 | Windows 11 (22H2, build 22621, and later) | The system's acrylic backdrop (`DWMSBT_TRANSIENTWINDOW`): GPUI is asked for Mica, which makes it draw the window see-through over a system backdrop, then `glass::dress` makes that backdrop acrylic. GPUI's own blur, the older acrylic, thins out where the window meets the screen's edge, until what is behind shows nearly sharp there | The same tints |
 | Windows 10 (1809 and later), Windows 11 21H2 | `Blurred`: GPUI's acrylic (`SetWindowCompositionAttribute`) | The same tints |
 | Linux, Wayland, where the compositor offers `org_kde_kwin_blur_manager` (KWin with its blur, compositing with OpenGL) | `Blurred`: KDE's `org_kde_kwin_blur`. The app asks the compositor's registry once, at the start | The same tints |
@@ -83,7 +82,7 @@ window, the conversation beside it keeping 320. All of this is kept in
 second after the window stops moving and as a divider is let go; under
 `HELIO_UI_DEMO` the window keeps its first layout and writes nothing.
 
-A sidebar on the glass, as asides': **Hosts**; **This computer**; **Agents**
+A sidebar on the glass: **Hosts**; **This computer**; **Agents**
 (**New Session**, the Agents page) and the open **Sessions**; the
 **Settings** pages; at its foot the version,
 or "Looking for hosts…", and above it a line when a newer Helio exists. A
@@ -151,7 +150,7 @@ end that strip, and on Linux the system's title bar is above it.
 ### Setup
 
 The first time the app opens (and from Settings → General → **Set Up
-Again**), setup takes the whole window, in asides' setup style: its steps
+Again**), setup takes the whole window: its steps
 along the top, the step, and Back, Skip and Continue at the bottom.
 
 1. **Welcome**: Set Up, or Skip and keep the defaults.
@@ -324,5 +323,5 @@ setup, which an empty folder opens on), and a throwaway `HELIO_HOST_DATA_DIR` wi
 before turning the switch on for real. An occluded window is not redrawn, so
 the demo driver brings its window to the front first. A snapshot is the
 window alone, with nothing behind its glass: dark pages come out lighter
-than on screen. To compare with asides, capture the screen where the window
-is (`screencapture -R`) over the same desktop.
+than on screen. To see it as it is on screen, capture the screen where the
+window is (`screencapture -R`).

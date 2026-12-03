@@ -56,7 +56,7 @@ it is is in the code's comments, and what it costs in
 | `helio-audio` | Opus, the client's jitter buffer and playback, WASAPI capture on Windows |
 | `helio-input` | Input injection on the host: `SendInput`, CoreGraphics events, XTest |
 | `helio-clipboard` | Sharing the clipboard both ways during a session |
-| `helio-ui` | The app's design system (GPUI), asides' look: theme, glass, motion, keyboard focus, icons, controls, Markdown; and what it needs of the desktop: menus, the tray icon, one running copy, starting at login |
+| `helio-ui` | The app's design system (GPUI): theme, glass, motion, keyboard focus, icons, controls, Markdown; and what it needs of the desktop: menus, the tray icon, one running copy, starting at login |
 | `helio-update` | Whether a newer release, or newer commits on `main`, exist (GitHub's public API, once a day), and installing a release from the app: the package checked against GitHub's SHA-256, the release key's signature (minisign) and each system's own signature, then each system's way of putting it in place (on Windows, the installer), the host's engine with it while hosting is on |
 | `helio-client` | The client: session, stream, input, statistics, the host store; per-platform window, decoder and renderer |
 | `helio-cli` | `helio`, the command line: streaming and pairing from a terminal, with the client's own code, and this computer as a host (`helio host`: the host's switch run as the app runs it, `engine`; its identity and clients changed in helio-host-data) |
