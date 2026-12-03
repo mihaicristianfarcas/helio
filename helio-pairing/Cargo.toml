@@ -12,8 +12,10 @@ description = "PIN pairing (SPAKE2) and LAN discovery (mDNS) for Helio and Helio
 helio-transport = { path = "../helio-transport" }
 spake2 = { version = "0.5.0-pre.0", features = ["getrandom"] }
 # The ephemeral ML-KEM-768 exchange that makes pairing hybrid (as the tunnel
-# is): the same crate pq-boringtun uses, keys from the system's randomness.
-ml-kem = { version = "0.3.2", features = ["getrandom"] }
+# is): the same crate pq-boringtun uses, keys from the system's randomness,
+# zeroized on drop even when built standalone.
+ml-kem = { version = "0.3.2", features = ["getrandom", "zeroize"] }
+zeroize = "1"
 hkdf = "0.12"
 hmac = "0.12"
 sha2 = "0.10"

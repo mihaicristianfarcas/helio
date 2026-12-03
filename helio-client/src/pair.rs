@@ -173,7 +173,6 @@ fn pair_as(
     on_waiting: impl FnOnce(),
 ) -> Result<KnownHost, String> {
     let identity = crate::store::identity(dir)?;
-    let (_, _, _, tunnel_port) = pair::host_info(addr).map_err(describe)?;
     let mine = pair::Extras {
         rendezvous_secret: None,
         agent,
@@ -192,7 +191,7 @@ fn pair_as(
     let hex = |k: [u8; 32]| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let host = KnownHost {
         name: paired.name,
-        address: SocketAddr::new(addr.ip(), tunnel_port).to_string(),
+        address: SocketAddr::new(addr.ip(), paired.port).to_string(),
         local_address: None,
         rendezvous_secret: paired.extras.rendezvous_secret.map(hex),
         wan_addresses: Vec::new(),
@@ -590,6 +589,40 @@ mod tests {
         known.local_address = Some("127.0.0.1:9".into());
         Hosts::load(&dir).upsert(known).unwrap();
         assert_eq!(probe(&dir)[0].reach, Reach::Pairing(pairing));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pairing_saves_the_authenticated_tunnel_port() {
+        let (dir, _) = client_dir("pair-auth-port");
+        let host = Identity::generate();
+        let host_pub = host.public().clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            // Only one connection arrives: pair_as no longer asks unauthenticated host_info.
+            let (stream, _) = listener.accept().unwrap();
+            let me = helio_pairing::pair::HostDescription {
+                name: "gaming-pc".into(),
+                id: host_pub.short_id(),
+                version: "test".into(),
+                port: 1, // deliberately bogus if unauthenticated host_info were ever used
+            };
+            let Ok(helio_pairing::pair::Incoming::Pair(req)) =
+                helio_pairing::pair::accept(stream, &me)
+            else {
+                panic!("expected Pair without prior Info");
+            };
+            let extras = helio_pairing::pair::Extras {
+                rendezvous_secret: Some([7; 32]),
+                agent: false,
+            };
+            req.complete("4821", "gaming-pc", 49123, &host_pub, &extras)
+                .unwrap();
+        });
+        let saved = super::pair(&dir, addr, "laptop", "4821", || {}).unwrap();
+        assert_eq!(saved.address, "127.0.0.1:49123");
+        server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
