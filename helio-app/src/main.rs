@@ -37,7 +37,7 @@ mod setup;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use gpui::{actions, App, KeyBinding, Menu, MenuItem};
+use gpui::{actions, App, KeyBinding, Menu, MenuItem, QuitMode};
 use helio_ui::menus;
 use helio_update::{Channel, Checker};
 
@@ -149,7 +149,13 @@ fn main() -> ExitCode {
     helio_client::wan::warm_up();
     helio_client::wan::presence(helio_client::store::data_dir());
 
-    let application = gpui_platform::application().with_assets(app::Assets);
+    // Helio alone decides whether closing the window quits (in
+    // `on_window_closed` below). GPUI's default quits on Windows and Linux
+    // as soon as the last window closes, after that handler has run, so
+    // the app would end even with the host's icon there to stay behind.
+    let application = gpui_platform::application()
+        .with_assets(app::Assets)
+        .with_quit_mode(QuitMode::Explicit);
     // The Dock icon brings the window back (it hides while a stream has
     // the screen).
     application.on_reopen(|cx| app::open(app::Show::Window, cx));
