@@ -196,16 +196,6 @@ impl IconName {
     }
 }
 
-/// Icon sizes on one optical scale.
-pub struct IconSize;
-
-impl IconSize {
-    pub const SMALL: f32 = 13.0;
-    pub const REGULAR: f32 = 16.0;
-    pub const LARGE: f32 = 20.0;
-    pub const DISPLAY: f32 = 28.0;
-}
-
 #[derive(IntoElement)]
 pub struct Icon {
     name: IconName,
