@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, FontWeight};
+use gpui::{div, prelude::*, px, AnyElement, Context, ElementId};
 use helio_proto::permission::{self, Permissions};
 use helio_ui::{button, rows, section, select, setting, sheet, switch, Choice, Theme, Type};
 
@@ -297,12 +297,7 @@ impl HostPages {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(
-                div()
-                    .text_size(px(Type::HEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("What {} may do", c.name)),
-            )
+            .child(helio_ui::sheet_title(format!("What {} may do", c.name), t))
             .child(
                 div()
                     .text_size(px(Type::DETAIL))

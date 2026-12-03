@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender};
 use futures::StreamExt;
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, FontWeight, Global, Pixels,
-    Point, SharedString, Window, WindowHandle,
+    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, Global, Pixels, Point,
+    SharedString, Window, WindowHandle,
 };
 use helio_client::session::{self, NativeMode, Session};
 use helio_ui::updates::UpdateApp;
@@ -1124,14 +1124,6 @@ pub fn page_body(
         scroll,
         t,
     )
-}
-
-pub fn sheet_title(text: impl Into<SharedString>, t: Theme) -> gpui::Div {
-    div()
-        .text_size(px(Type::HEADING))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t.primary)
-        .child(text.into())
 }
 
 pub fn sheet_text(text: impl Into<SharedString>, t: Theme) -> gpui::Div {

@@ -1053,6 +1053,15 @@ pub fn sheet(
     .priority(Layer::SHEET)
 }
 
+/// A sheet's title: a title as every one under a page's own is drawn.
+pub fn sheet_title(text: impl Into<SharedString>, t: Theme) -> Div {
+    div()
+        .text_size(px(Type::TITLE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.primary)
+        .child(text.into())
+}
+
 /// A titled group of rows (a settings section).
 pub fn section(title: impl Into<SharedString>, t: Theme) -> Div {
     let title: SharedString = title.into();
