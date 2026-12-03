@@ -37,6 +37,7 @@ What each figure is:
 """
 import csv
 import os
+import re
 import statistics as st
 import sys
 
@@ -52,11 +53,12 @@ def med(xs):
 
 def meta(run):
     m = {}
-    for line in open(os.path.join(run, "meta.txt")):
-        for part in line.split():
-            if "=" in part:
-                k, v = part.split("=", 1)
-                m.setdefault(k, v)
+    with open(os.path.join(run, "meta.txt")) as f:
+        for line in f:
+            for part in line.split():
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    m.setdefault(k, v)
     return m
 
 
@@ -65,10 +67,11 @@ def host_presents(path):
     out = []
     if not os.path.exists(path):
         return out
-    for line in open(path):
-        if line.startswith("present,"):
-            p = line.strip().split(",")
-            out.append((int(p[3]), int(p[1])))
+    with open(path) as f:
+        for line in f:
+            if line.startswith("present,"):
+                p = line.strip().split(",")
+                out.append((int(p[3]), int(p[1])))
     return out
 
 
@@ -79,16 +82,17 @@ def frames(run, tag, phase, fps):
     first = {}
     composited, damaged, highest = 0, 0, -1
     t_first = t_last = None
-    for r in csv.DictReader(open(path)):
-        c, t = int(r["counter"]), int(r["display_ns"])
-        composited += 1
-        t_first = t if t_first is None else t_first
-        t_last = t
-        if c < 0 or c < highest:
-            damaged += 1
-            continue
-        highest = c
-        first.setdefault(c, t)
+    with open(path) as f:
+        for r in csv.DictReader(f):
+            c, t = int(r["counter"]), int(r["display_ns"])
+            composited += 1
+            t_first = t if t_first is None else t_first
+            t_last = t
+            if c < 0 or c < highest:
+                damaged += 1
+                continue
+            highest = c
+            first.setdefault(c, t)
     if len(first) < 2:
         return {"shown_pct": float("nan")}
     a, b = min(first), max(first)
@@ -115,13 +119,28 @@ def clicks(run):
     path = os.path.join(run, "flash.csv")
     if not os.path.exists(path):
         return []
-    rows = list(csv.DictReader(open(path)))
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
     return [float(r["latency_ms"]) for r in rows if int(r["click"]) >= 2]
+
+
+def clicks_skipped(run):
+    """Clicks skipped by bench-probe, from flash.txt (nan if absent)."""
+    path = os.path.join(run, "flash.txt")
+    if not os.path.exists(path):
+        return float("nan")
+    with open(path) as f:
+        text = f.read()
+    m = re.search(r"\bskipped\s+(\d+)\b", text)
+    return int(m.group(1)) if m else float("nan")
 
 
 def scene_log(run, tag, phase):
     path = os.path.join(run, f"{tag}-{phase}-scene.csv")
-    return [line.strip().split(",") for line in open(path)] if os.path.exists(path) else []
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [line.strip().split(",") for line in f]
 
 
 def host_flash(run, tag):
@@ -146,27 +165,79 @@ def wire(run):
     out = {}
     path = os.path.join(run, "wire.csv")
     if os.path.exists(path):
-        for r in csv.DictReader(open(path)):
-            out[r["phase"]] = float(r["mbps"])
+        with open(path) as f:
+            for r in csv.DictReader(f):
+                out[r["phase"]] = float(r["mbps"])
     return out
+
+
+def parse_ps_time(text):
+    """Parse BSD/macOS `ps -o time=` ([D-]H:MM:SS[.cc] or M:SS.cc) to seconds."""
+    s = text.strip()
+    if not s:
+        return None
+    days = 0
+    if "-" in s:
+        d, s = s.split("-", 1)
+        days = int(d)
+    parts = s.split(":")
+    if len(parts) == 2:
+        secs = int(parts[0]) * 60 + float(parts[1])
+    elif len(parts) == 3:
+        secs = int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+    else:
+        return None
+    return days * 86400 + secs
+
+
+def client_cpu_delta(run, phase):
+    """Exact % of a core spent in PHASE from accumulated CPU time before/after."""
+    path = os.path.join(run, f"client-{phase}-cpu.txt")
+    if not os.path.exists(path):
+        return None
+    marks = {}
+    with open(path) as f:
+        for line in f:
+            p = [x.strip() for x in line.strip().split(",")]
+            if len(p) >= 3 and p[0] in ("before", "after"):
+                try:
+                    t = float(p[1])
+                    c = parse_ps_time(p[2])
+                except ValueError:
+                    continue
+                if c is not None:
+                    marks[p[0]] = (t, c)
+    if "before" in marks and "after" in marks:
+        elapsed = marks["after"][0] - marks["before"][0]
+        delta = marks["after"][1] - marks["before"][1]
+        if elapsed > 0 and delta >= 0:
+            return 100.0 * delta / elapsed
+    return None
 
 
 def client(run, phase):
     path = os.path.join(run, f"client-{phase}.csv")
     cpu, dec, gpu, rss = [], [], [], []
     if os.path.exists(path):
-        for line in open(path):
-            p = line.strip().split(",")
-            try:
-                cpu.append(float(p[1]))
-                rss.append(float(p[2]) / 1024)
-                if p[3]:
-                    dec.append(float(p[3]))
-                if p[5]:
-                    gpu.append(float(p[5]))
-            except (IndexError, ValueError):
-                pass
-    return {"client_cpu": med(cpu), "dec_cpu": med(dec), "client_gpu": med(gpu), "client_mb": max(rss) if rss else float("nan")}
+        with open(path) as f:
+            for line in f:
+                p = line.strip().split(",")
+                try:
+                    cpu.append(float(p[1]))
+                    rss.append(float(p[2]) / 1024)
+                    if p[3]:
+                        dec.append(float(p[3]))
+                    if p[5]:
+                        gpu.append(float(p[5]))
+                except (IndexError, ValueError):
+                    pass
+    exact_cpu = client_cpu_delta(run, phase)
+    return {
+        "client_cpu": exact_cpu if exact_cpu is not None else med(cpu),
+        "dec_cpu": med(dec),
+        "client_gpu": med(gpu),
+        "client_mb": max(rss) if rss else float("nan"),
+    }
 
 
 HOST_PROCS = {"helio": {"helio-host"}, "sunshine": {"sunshine", "sunshinesvc"}, "apollo": {"sunshine", "sunshinesvc"}}
@@ -178,21 +249,22 @@ def host(run, tag, stack):
     if not os.path.exists(path):
         return out
     elapsed, before, after, g, e, w, mem = None, {}, {}, [], [], [], 0.0
-    for line in open(path):
-        p = [x.strip() for x in line.strip().split(",")]
-        if p[0] == "elapsed":
-            elapsed = float(p[1])
-        elif p[0] in ("before", "after") and p[1] in HOST_PROCS.get(stack, set()):
-            (before if p[0] == "before" else after)[p[2]] = float(p[4] or 0)
-            if p[0] == "after":
-                mem += float(p[5]) / 2**20
-        elif p[0] == "gpu" and len(p) >= 6:
-            try:
-                g.append(float(p[2]))
-                e.append(float(p[3]))
-                w.append(float(p[5]))
-            except ValueError:
-                pass
+    with open(path) as f:
+        for line in f:
+            p = [x.strip() for x in line.strip().split(",")]
+            if p[0] == "elapsed":
+                elapsed = float(p[1])
+            elif p[0] in ("before", "after") and p[1] in HOST_PROCS.get(stack, set()):
+                (before if p[0] == "before" else after)[p[2]] = float(p[4] or 0)
+                if p[0] == "after":
+                    mem += float(p[5]) / 2**20
+            elif p[0] == "gpu" and len(p) >= 6:
+                try:
+                    g.append(float(p[2]))
+                    e.append(float(p[3]))
+                    w.append(float(p[5]))
+                except ValueError:
+                    pass
     if elapsed:
         cpu = sum(after[k] - before.get(k, after[k]) for k in after)
         out["host_cpu"] = 100.0 * cpu / elapsed
@@ -200,7 +272,7 @@ def host(run, tag, stack):
     return out
 
 
-FIELDS = ["run", "stack", "mode", "kbps", "vsync", "pacing", "variant", "clicks", "click_ms", "click_p95", "host_flash_ms",
+FIELDS = ["run", "stack", "mode", "kbps", "vsync", "pacing", "variant", "clicks", "clicks_skipped", "click_ms", "click_p95", "host_flash_ms",
           "counter_shown_pct", "counter_hitch_pct", "counter_gap_p99_ms",
           "counter_freezes_per_min", "counter_freeze_median_ms", "counter_freeze_max_ms", "counter_frozen_pct",
           "counter_damaged_pct",
@@ -220,7 +292,8 @@ def row(run):
     variant = "+".join(x for x in (m.get("flash_args", "") and "flash" + m["flash_args"], m.get("scene_args", ""),
                                    m.get("host_mode", "") and "host@" + m["host_mode"]) if x)
     r = {"run": tag, "stack": m["stack"], "mode": m["mode"], "kbps": m["kbps"], "vsync": m["vsync"],
-         "pacing": m["pacing"], "variant": variant or "-", "clicks": len(c), "click_ms": med(c), "click_p95": pct(c, 0.95),
+         "pacing": m["pacing"], "variant": variant or "-", "clicks": len(c), "clicks_skipped": clicks_skipped(run),
+         "click_ms": med(c), "click_p95": pct(c, 0.95),
          "first_video_s": float(m.get("first_video_s", "nan")),
          "host_flash_ms": host_flash(run, tag), "scene_fps": scene_fps(run, tag)}
     for phase in ("counter", "noise"):

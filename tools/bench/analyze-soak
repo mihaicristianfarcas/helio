@@ -9,6 +9,12 @@ new frames longer than 1.5 frame periods (hitch_pct), the client's memory,
 and the host's processes' memory for the stack. The last line sums the
 session: minutes the client lived, the median and worst minute, and how much
 each side's memory grew from the first minute to the last.
+
+The on-screen counter is 16-bit (wraps every 65,536 frames: 9.1 min at
+120 fps), while scene.csv logs full u32 frame numbers. Each minute's 20 s
+read is unwrapped monotonically first, then aligned to the matching 65,536
+epoch so minutes after wraparound -- and reads straddling a wrap -- compare
+against the frames the host actually presented in that minute.
 """
 import csv
 import glob
@@ -16,47 +22,98 @@ import os
 import statistics as st
 import sys
 
-out = sys.argv[1].rstrip("/")
-meta = dict(p.split("=", 1) for p in open(os.path.join(out, "meta.txt")).read().split() if "=" in p)
-fps = float(meta["mode"].split("@")[1])
-stack = meta["stack"]
-procs = {"helio": {"helio-host"}}.get(stack, {"sunshine", "sunshinesvc"})
+MOD = 65536
+HALF = MOD // 2
 
-presented = set()
-for line in open(os.path.join(out, "scene.csv")):
-    if line.startswith("present,"):
-        presented.add(int(line.split(",")[3]))
 
-rss = {int(r["minute"]): r["client_rss_kb"] for r in csv.DictReader(open(os.path.join(out, "minutes.csv")))}
-print("minute,shown_pct,hitch_pct,client_mb,host_mb")
-rows = []
-for path in sorted(glob.glob(os.path.join(out, "frames-*.csv"))):
-    m = int(os.path.basename(path)[7:9])
+def unwrap_frames(rows):
+    """Unwrap 16-bit counters in chronological order; drop unreadable/older frames."""
     first = {}
-    for r in csv.DictReader(open(path)):
-        c = int(r["counter"])
-        if c >= 0:
-            first.setdefault(c, int(r["display_ns"]))
-    if len(first) < 2:
-        continue
-    a, b = min(first), max(first)
-    want = {f for f in presented if a <= f <= b}
-    vals = sorted(first)
-    gaps = [(first[y] - first[x]) / 1e6 for x, y in zip(vals, vals[1:])]
-    shown = 100 * len(set(first) & want) / len(want) if want else float("nan")
-    hitch = 100 * sum(g > 1.5 * 1000 / fps for g in gaps) / len(gaps)
-    host_mb = 0.0
-    hp = os.path.join(out, f"host-{m:02d}.csv")
-    if os.path.exists(hp):
-        for line in open(hp):
-            p = line.strip().split(",")
-            if p[0] == "after" and p[1] in procs:
-                host_mb += float(p[5]) / 2**20
-    client_mb = float(rss.get(m) or "nan") / 1024
-    rows.append((m, shown, hitch, client_mb, host_mb))
-    print(f"{m},{shown:.2f},{hitch:.2f},{client_mb:.1f},{host_mb:.1f}")
-if rows:
-    s = [r[1] for r in rows]
-    print(f"# {stack} {meta['mode']}: {len(rows)} minutes read, {len(rss)} noted; "
-          f"shown median {st.median(s):.2f}% worst {min(s):.2f}%; "
-          f"client memory {rows[0][3]:.0f} -> {rows[-1][3]:.0f} MB; host {rows[0][4]:.0f} -> {rows[-1][4]:.0f} MB")
+    prev_c = prev_u = None
+    for t, c in rows:
+        if c < 0:
+            continue
+        if prev_c is None:
+            prev_c = prev_u = c
+            first[c] = t
+            continue
+        d = ((c - prev_c + HALF) % MOD) - HALF
+        if d < 0:
+            continue
+        u = prev_u + d
+        prev_c, prev_u = c, u
+        first.setdefault(u, t)
+    return first
+
+
+def align_epoch(u_min, minute, fps):
+    """Multiple of 65,536 that puts u_min closest to the minute's expected frame."""
+    approx = (minute - 1) * 60.0 * fps
+    epoch = max(0, int(round((approx - u_min) / MOD)))
+    return epoch * MOD
+
+
+def analyze_soak(out):
+    out = out.rstrip("/")
+    with open(os.path.join(out, "meta.txt")) as f:
+        meta = dict(p.split("=", 1) for p in f.read().split() if "=" in p)
+    fps = float(meta["mode"].split("@")[1])
+    stack = meta["stack"]
+    procs = {"helio": {"helio-host"}}.get(stack, {"sunshine", "sunshinesvc"})
+
+    presented = set()
+    with open(os.path.join(out, "scene.csv")) as f:
+        for line in f:
+            if line.startswith("present,"):
+                presented.add(int(line.split(",")[3]))
+
+    with open(os.path.join(out, "minutes.csv")) as f:
+        rss = {int(r["minute"]): r["client_rss_kb"] for r in csv.DictReader(f)}
+
+    rows = []
+    paths = sorted(
+        glob.glob(os.path.join(out, "frames-*.csv")),
+        key=lambda p: int(os.path.basename(p).removeprefix("frames-").removesuffix(".csv")),
+    )
+    for path in paths:
+        m = int(os.path.basename(path).removeprefix("frames-").removesuffix(".csv"))
+        with open(path) as f:
+            raw = [(int(r["display_ns"]), int(r["counter"])) for r in csv.DictReader(f)]
+        first = unwrap_frames(raw)
+        if len(first) < 2:
+            continue
+        vals = sorted(first)
+        offset = align_epoch(vals[0], m, fps)
+        a, b = vals[0] + offset, vals[-1] + offset
+        want = {f for f in presented if a <= f <= b}
+        seen = {u + offset for u in first}
+        gaps = [(first[y] - first[x]) / 1e6 for x, y in zip(vals, vals[1:])]
+        shown = 100.0 * len(seen & want) / len(want) if want else float("nan")
+        hitch = 100.0 * sum(g > 1.5 * 1000.0 / fps for g in gaps) / len(gaps)
+        host_mb = 0.0
+        hp = os.path.join(out, f"host-{m:02d}.csv")
+        if os.path.exists(hp):
+            with open(hp) as f:
+                for line in f:
+                    p = line.strip().split(",")
+                    if p[0] == "after" and p[1] in procs:
+                        host_mb += float(p[5]) / 2**20
+        client_mb = float(rss.get(m) or "nan") / 1024
+        rows.append((m, shown, hitch, client_mb, host_mb))
+    return meta, rss, rows
+
+
+def main(argv):
+    meta, rss, rows = analyze_soak(argv[0])
+    print("minute,shown_pct,hitch_pct,client_mb,host_mb")
+    for m, shown, hitch, client_mb, host_mb in rows:
+        print(f"{m},{shown:.2f},{hitch:.2f},{client_mb:.1f},{host_mb:.1f}")
+    if rows:
+        s = [r[1] for r in rows]
+        print(f"# {meta['stack']} {meta['mode']}: {len(rows)} minutes read, {len(rss)} noted; "
+              f"shown median {st.median(s):.2f}% worst {min(s):.2f}%; "
+              f"client memory {rows[0][3]:.0f} -> {rows[-1][3]:.0f} MB; host {rows[0][4]:.0f} -> {rows[-1][4]:.0f} MB")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

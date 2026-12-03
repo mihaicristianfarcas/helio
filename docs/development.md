@@ -248,7 +248,7 @@ To set one up:
 | `BENCH_IFACE` | The client's network interface to the host, whose bytes are counted |
 | `HELIO_HOST_NAME`, `MOONLIGHT_SUNSHINE`, `MOONLIGHT_APOLLO` | The host's name in Helio, and in Moonlight for Sunshine and for Apollo |
 | `BENCH_CLICKS`, `BENCH_SECONDS`, `BENCH_WARMUP` | Clicks a run (40), seconds each frame read takes (20), seconds after the stream starts before the first scene (5) |
-| `BENCH_PHASES` | The scenes a run shows, of `flash,counter,noise` (all three); or `film`, the flash with `bench-probe film`, the Mac speaking `BENCH_FILM_CUE` before the clicks and "Stop filming" after |
+| `BENCH_PHASES` | The scenes a run shows, of `flash,counter,noise` (all three), `unrecorded` (the counter scene with nothing recording the screen, so each client's own stats are read without ScreenCaptureKit), or `film`: the flash with `bench-probe film`, the Mac speaking `BENCH_FILM_CUE` before the clicks and "Stop filming" after |
 | `BENCH_IMPAIR` | A profile of `profiles/` applied after the warm-up and cleared after the scenes |
 | `BENCH_PROBE_SOURCE=window` | The probe captures only the client's full-screen window instead of the display |
 | `BENCH_FLASH_FPS=1` | The flash scene draws every refresh, as a game does, instead of once per click |

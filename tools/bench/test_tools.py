@@ -28,6 +28,8 @@ def load(name):
 
 analyze = load("analyze")
 compare = load("compare")
+report = load("report")
+analyze_soak = load("analyze-soak")
 
 
 def write(path, text):
@@ -118,6 +120,105 @@ class Analyze(unittest.TestCase):
     def test_wire_rate_is_read_as_written(self):
         r = analyze.row(make_run(self.root, "r1", [20] * 4, [(0, 0), (16.7, 1)], [0, 1], wire_mbps=27.25))
         self.assertAlmostEqual(r["wire_counter_mbps"], 27.25)
+
+    def test_client_cpu_delta_prefers_accumulated_time_over_decaying_ps_pct(self):
+        run = make_run(self.root, "r1", [20] * 4, [(0, 0), (16.7, 1)], [0, 1])
+        write(os.path.join(run, "client-noise.csv"), "1000.0,99.0,102400,,,10\n")
+        write(os.path.join(run, "client-noise-cpu.txt"), "before,1000.000,0:10.00\nafter,1020.000,0:15.50\n")
+        r = analyze.row(run)
+        self.assertAlmostEqual(r["client_cpu"], 27.5, places=3)
+        self.assertAlmostEqual(analyze.parse_ps_time("1:02:03.50"), 3723.5)
+        self.assertAlmostEqual(analyze.parse_ps_time("1-00:00:10.00"), 86410.0)
+
+    def test_skipped_clicks_are_read_from_flash_summary(self):
+        run = make_run(self.root, "r1", [20] * 4, [(0, 0), (16.7, 1)], [0, 1])
+        write(os.path.join(run, "flash.txt"), "clicks 40 measured 37 skipped 3 frames 500 median 25.00 p95 35.00 min 15.00 max 40.00 ms\n")
+        r = analyze.row(run)
+        self.assertEqual(r["clicks_skipped"], 3)
+
+
+class Report(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_table_medians_match_the_difference_column(self):
+        # Asymmetric run medians vs pooled median: both table and difference must
+        # use the same pooled-click median so left - right == difference.
+        helio_runs = [
+            [999, 999] + [20.0] * 10,
+            [999, 999] + [20.0] * 10,
+            [999, 999] + [25.0] * 10,
+            [999, 999] + [30.0] * 10,
+            [999, 999] + [30.0] * 10,
+        ]
+        apollo_runs = [
+            [999, 999] + [28.0] * 10,
+            [999, 999] + [28.0] * 10,
+            [999, 999] + [28.0] * 10,
+            [999, 999] + [40.0] * 10,
+            [999, 999] + [40.0] * 10,
+        ]
+        for idx, lat in enumerate(helio_runs):
+            run = make_run(self.root, f"r{idx}-helio", lat, [(0, 0), (16.7, 1)], [0, 1])
+            write(os.path.join(run, "flash.txt"), "clicks 12 measured 11 skipped 1 frames 100 median 25.00 p95 30.00 min 20.00 max 30.00 ms\n")
+        for idx, lat in enumerate(apollo_runs):
+            run = make_run(self.root, f"r{idx}-apollo", lat, [(0, 0), (16.7, 1)], [0, 1])
+            write(os.path.join(run, "meta.txt"),
+                  "stack=apollo mode=1920x1080@60 kbps=20000 vsync=vsync pacing=nopacing\nfirst_video_s=2.50\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            report.main([self.root, "--clicks-only"])
+        out = buf.getvalue()
+        self.assertIn("25.0 (", out)
+        self.assertIn("28.0 (", out)
+        self.assertIn("5 skipped", out)
+        self.assertIn("-3.0 (", out)
+
+
+class AnalyzeSoak(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_soak_unwraps_16_bit_counter_across_boundary_and_later_epochs(self):
+        soak = os.path.join(self.root, "soak")
+        os.makedirs(soak)
+        fps = 120
+        period = 1000.0 / fps
+        write(os.path.join(soak, "meta.txt"), "stack=helio mode=2560x1440@120 kbps=45000 minutes=15\n")
+        write(os.path.join(soak, "minutes.csv"),
+              "minute,client_alive,client_rss_kb\n1,1,102400\n10,1,102400\n15,1,102400\n")
+        # Minute 1: frames 360..460.
+        # Minute 10 (straddles 65535 -> 0): frames 65480..65580.
+        # Minute 15 (epoch 1, > 65536): frames 100800..100900, with host presenting
+        # only even frames in minute 15 (51 frames) while minute 6 had all frames in
+        # the same 16-bit slice (35264..35364) so matching the wrong epoch would give ~50%.
+        m1 = list(range(360, 461))
+        m6_same_low16 = list(range(35264, 35365))
+        m10 = list(range(65480, 65581))
+        m15 = list(range(100800, 100901, 2))
+        all_presented = sorted(set(m1 + m6_same_low16 + m10 + m15))
+        write(os.path.join(soak, "scene.csv"),
+              "".join(f"present,{f * 1000},0,{f},0\n" for f in all_presented))
+        for minute, seq in ((1, m1), (10, m10), (15, m15)):
+            lines = ["display_ns,arrived_ns,counter"]
+            for idx, f in enumerate(seq):
+                t_ns = int(idx * period * 1e6)
+                lines.append(f"{t_ns},{t_ns},{f & 0xFFFF}")
+            write(os.path.join(soak, f"frames-{minute:02d}.csv"), "\n".join(lines) + "\n")
+        _, _, rows = analyze_soak.analyze_soak(soak)
+        by_min = {r[0]: r for r in rows}
+        self.assertAlmostEqual(by_min[1][1], 100.0)
+        self.assertAlmostEqual(by_min[10][1], 100.0)
+        self.assertAlmostEqual(by_min[10][2], 0.0)
+        self.assertAlmostEqual(by_min[15][1], 100.0)
 
 
 class Compare(unittest.TestCase):

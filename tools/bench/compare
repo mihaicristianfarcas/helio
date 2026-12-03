@@ -28,7 +28,8 @@ def clicks(run):
     path = os.path.join(run, "flash.csv")
     if not os.path.exists(path):
         return []
-    return [float(r["latency_ms"]) for r in csv.DictReader(open(path)) if int(r["click"]) >= 2]
+    with open(path) as f:
+        return [float(r["latency_ms"]) for r in csv.DictReader(f) if int(r["click"]) >= 2]
 
 
 def resample(rng, runs):

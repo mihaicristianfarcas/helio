@@ -21,11 +21,12 @@ import sys
 
 def meta(run):
     m = {}
-    for line in open(os.path.join(run, "meta.txt")):
-        for part in line.split():
-            if "=" in part:
-                k, v = part.split("=", 1)
-                m.setdefault(k, v)
+    with open(os.path.join(run, "meta.txt")) as f:
+        for line in f:
+            for part in line.split():
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    m.setdefault(k, v)
     return m
 
 
@@ -33,9 +34,10 @@ def noise_mbps(run):
     path = os.path.join(run, "wire.csv")
     if not os.path.exists(path):
         return None
-    for r in csv.DictReader(open(path)):
-        if r["phase"] == "noise":
-            return float(r["mbps"])
+    with open(path) as f:
+        for r in csv.DictReader(f):
+            if r["phase"] == "noise":
+                return float(r["mbps"])
     return None
 
 

@@ -6,8 +6,9 @@
 Reads every run folder in SERIES_DIR (run-mac's files, through analyze) and
 prints, per mode and stack:
 
-- click to frame: the median of the runs' medians, with the 95th percentile
-  of all clicks in brackets, and how many runs and clicks;
+- click to frame: the median of all clicks (matching the difference table
+  below so the columns subtract cleanly), with the 95th percentile of all
+  clicks in brackets, and how many runs, clicks, and skipped clicks;
 - frames shown and hitches on the counter and on noise, freezes, damaged
   frames; the wire rate on noise; the client's and the host's load
   (unless --clicks-only);
@@ -108,8 +109,10 @@ def main(argv):
         for k in keys:
             g = groups[k]
             allc = [x for r in g for x in analyze.clicks(r["dir"])]
+            skips = [r["clicks_skipped"] for r in g if isinstance(r.get("clicks_skipped"), (int, float)) and r["clicks_skipped"] == r["clicks_skipped"]]
+            skip_note = f", {int(sum(skips))} skipped" if skips and sum(skips) > 0 else ""
             line = (f"| {nice(m)} | {label(*k)} | {len(g)} | "
-                    f"{f1(med([r['click_ms'] for r in g]))} ({f1(analyze.pct(allc, 0.95))}), {len(allc)} clicks |")
+                    f"{f1(med(allc))} ({f1(analyze.pct(allc, 0.95))}), {len(allc)} clicks{skip_note} |")
             if not clicks_only:
                 line += (f" {f1(med([r.get('counter_shown_pct', float('nan')) for r in g]), '%')} / "
                          f"{f1(med([r.get('noise_shown_pct', float('nan')) for r in g]), '%')} |"
