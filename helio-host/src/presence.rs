@@ -54,7 +54,6 @@ const REPUBLISH_EVERY: Duration = Duration::from_secs(30 * 60);
 /// this of the host's makes no difference. A client re-publishes its intent
 /// every 20 s while it connects, each with a new nonce.
 const INTENT_MAX_AGE: Duration = Duration::from_secs(10 * 60);
-const IDLE: Duration = Duration::from_secs(5);
 /// Keeping a path warm towards a present client.
 const WARM_EVERY: Duration = Duration::from_secs(20);
 /// A presence record this old means the client has gone.
@@ -307,6 +306,19 @@ fn on_intent(
     true
 }
 
+/// How long before re-resolving STUN server hostnames: retry quickly when DNS
+/// failed at boot, moderately when no server answers, and every few hours once
+/// healthy so public STUN IP rotations are picked up.
+fn stun_resolve_every(stun: &helio_nat::stun::Stun) -> Duration {
+    if !stun.has_servers() {
+        Duration::from_secs(60)
+    } else if stun.answers() == 0 {
+        Duration::from_secs(5 * 60)
+    } else {
+        Duration::from_secs(6 * 3600)
+    }
+}
+
 pub fn run(host: Arc<Host>) {
     // The DHT, joined while internet access is on.
     let mut dht: Option<Rendezvous> = None;
@@ -327,6 +339,7 @@ pub fn run(host: Arc<Host>) {
     let mut mapping = Mapping::default();
 
     while !host.stopping() {
+        let wake_gen = host.presence_gen();
         let (internet, want_mapping) = {
             let c = host.config.read();
             (c.internet_access, c.port_mapping)
@@ -343,14 +356,14 @@ pub fn run(host: Arc<Host>) {
                 reachable.clear();
                 present.clear();
             }
-            std::thread::sleep(IDLE);
+            host.wait_presence(wake_gen, None);
             continue;
         }
         let rv = match &mut dht {
             Some(rv) => rv,
             empty => {
-                if join_retry.is_some_and(|t| Instant::now() < t) {
-                    std::thread::sleep(IDLE);
+                if let Some(until) = join_retry.filter(|&t| Instant::now() < t) {
+                    host.wait_presence(wake_gen, Some(until));
                     continue;
                 }
                 host.stun.resolve_servers();
@@ -367,9 +380,10 @@ pub fn run(host: Arc<Host>) {
                             retry_secs = join_wait.as_secs(),
                             "cannot join the DHT; retrying (local network still works)"
                         );
-                        join_retry = Some(Instant::now() + join_wait);
+                        let until = Instant::now() + join_wait;
+                        join_retry = Some(until);
                         join_wait = (join_wait * 2).min(Duration::from_secs(60));
-                        std::thread::sleep(IDLE);
+                        host.wait_presence(wake_gen, Some(until));
                         continue;
                     }
                 }
@@ -382,14 +396,7 @@ pub fn run(host: Arc<Host>) {
         }
         // Re-resolve STUN servers if DNS failed at boot, no server answers, or
         // enough hours have passed for public STUN IPs to rotate.
-        let need_resolve = if !host.stun.has_servers() {
-            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
-        } else if host.stun.answers() == 0 {
-            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(5 * 60))
-        } else {
-            last_stun_resolve.is_none_or(|t| t.elapsed() >= Duration::from_secs(6 * 3600))
-        };
-        if need_resolve {
+        if last_stun_resolve.is_none_or(|t| t.elapsed() >= stun_resolve_every(&host.stun)) {
             host.stun.resolve_servers();
             last_stun_resolve = Some(Instant::now());
         }
@@ -398,17 +405,22 @@ pub fn run(host: Arc<Host>) {
             host.stun.probe(|d, to| {
                 let _ = host.endpoint.send_raw(d, to);
             });
-            std::thread::sleep(Duration::from_millis(800));
+            host.stun
+                .wait_for_answers_or(2, Duration::from_millis(800), || {
+                    host.stopping() || !host.config.read().internet_access
+                });
         }
         // Turned off meanwhile: publish nothing more (the top of the loop
         // leaves the DHT).
-        if !host.config.read().internet_access {
+        if host.stopping() || !host.config.read().internet_access {
             continue;
         }
         // Wait for the DHT to finish bootstrapping before putting or looking up;
         // putting into an empty routing table fails immediately into 60 s backoff.
+        // `mainline` has no synchronous readiness callback, so cap the wait at
+        // 200 ms while still waking immediately on stop or config changes.
         if !rv.is_ready() {
-            std::thread::sleep(Duration::from_millis(200));
+            host.wait_presence(wake_gen, Some(Instant::now() + Duration::from_millis(200)));
             continue;
         }
 
@@ -445,7 +457,13 @@ pub fn run(host: Arc<Host>) {
 
         // One paired client per round: each look-up is a few DHT round trips.
         if clients.is_empty() {
-            std::thread::sleep(IDLE);
+            let next_probe = last_probe.map(|t| t + STUN_EVERY);
+            let next_resolve = last_stun_resolve.map(|t| t + stun_resolve_every(&host.stun));
+            let next = [next_probe, next_resolve, mapping.due]
+                .into_iter()
+                .flatten()
+                .min();
+            host.wait_presence(wake_gen, next);
             continue;
         }
         let c = &clients[turn % clients.len()];
@@ -490,7 +508,7 @@ pub fn run(host: Arc<Host>) {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(300));
+        host.wait_presence(wake_gen, Some(Instant::now() + Duration::from_millis(300)));
     }
     mapping.release(&host);
 }
@@ -807,5 +825,56 @@ mod tests {
             r = Retry::after(Some(&r), &here);
         }
         assert_eq!(r.wait, REPUBLISH_EVERY, "never longer than a refresh");
+    }
+
+    #[test]
+    fn presence_wait_wakes_immediately_on_wake_and_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = crate::config::HostConfig {
+            port: 0,
+            internet_access: false,
+            ..Default::default()
+        };
+        cfg.save(dir.path()).unwrap();
+        let host = Host::open(dir.path().to_path_buf()).unwrap();
+
+        // 1. Waking before wait_presence (generation already advanced) never blocks.
+        let gen = host.presence_gen();
+        host.wake_presence();
+        let t0 = Instant::now();
+        host.wait_presence(gen, None);
+        assert!(t0.elapsed() < Duration::from_millis(100));
+
+        // 2. Indefinite park wakes immediately when wake_presence is called.
+        let gen = host.presence_gen();
+        let h = host.clone();
+        let t1 = Instant::now();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            h.wake_presence();
+        });
+        host.wait_presence(gen, None);
+        waker.join().unwrap();
+        assert!(
+            t1.elapsed() < Duration::from_millis(500),
+            "wake_presence took {:?}",
+            t1.elapsed()
+        );
+
+        // 3. Timed park wakes immediately on Host::shutdown.
+        let gen = host.presence_gen();
+        let h = host.clone();
+        let t2 = Instant::now();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            h.shutdown();
+        });
+        host.wait_presence(gen, Some(Instant::now() + Duration::from_secs(10)));
+        stopper.join().unwrap();
+        assert!(
+            t2.elapsed() < Duration::from_millis(500),
+            "shutdown wake took {:?}",
+            t2.elapsed()
+        );
     }
 }

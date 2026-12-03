@@ -449,6 +449,7 @@ async fn put_config(
             .into_response();
     }
     *web.host.config.write() = new;
+    web.host.wake_presence();
     // Agents off holds for the one already working too, as a permission
     // taken away does.
     if agents_off {
