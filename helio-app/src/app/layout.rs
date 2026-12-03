@@ -260,8 +260,11 @@ impl HelioApp {
     }
 }
 
-/// The window's size the first time it opens, in points.
-pub const WINDOW: (f32, f32) = (940.0, 620.0);
+/// The window's size the first time it opens, in points: room for the
+/// sidebar beside a page's column, or a conversation beside what the agent
+/// sees. On a smaller screen it fits what the Dock or taskbar leaves
+/// (`helio_ui::window_options`).
+pub const WINDOW: (f32, f32) = (1240.0, 780.0);
 /// The least size it can be made.
 pub const WINDOW_MIN: (f32, f32) = (680.0, 440.0);
 
