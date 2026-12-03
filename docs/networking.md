@@ -108,7 +108,8 @@ the host's network a silent host is asleep at once.
 The probe never runs while a stream as the same identity does, from this
 app or another process (`helio stream`): its handshake would replace that
 stream's keys on the host. Streams hold `tunnel.lock` in the data folder,
-shared; the probe takes it alone or waits for the next poll.
+shared; the probe takes it alone (yielding immediately if a stream starts
+in the same process) or skips until the next poll.
 
 With internet access off (**Allow streaming over the internet**,
 `internet_access`), the host is not on the DHT at all, asks no STUN server
