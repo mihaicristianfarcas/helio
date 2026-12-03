@@ -23,36 +23,36 @@
 //! the pairing happens. The keys exchanged are what pq-boringtun then
 //! authenticates every session with, so pairing happens once and nothing is
 //! ever copied by hand.
-//!
-//! Version 2. There is no falling back to version 1 (SPAKE2 alone): a
-//! fallback would let an attacker force the classical pairing. Pairings made
-//! with version 1 stay valid; they are not redone.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use helio_transport::PublicIdentity;
 use hmac::{Hmac, Mac};
 use ml_kem::{Decapsulate, Encapsulate, EncapsulationKey768, Kem, KeyExport, MlKem768};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
+use zeroize::{Zeroize, Zeroizing};
 
-/// The exchange's version: a device on another one is refused and told
-/// which side to update, never fallen back to (an attacker could force it).
-pub const VERSION: u32 = 1;
 /// ML-KEM-768's encapsulation key and ciphertext, in bytes.
 const KEM_KEY_LEN: usize = 1184;
 const KEM_CT_LEN: usize = 1088;
 const MAX_FRAME: usize = 64 * 1024;
 /// How long the host waits for the user to type the PIN.
 pub const PIN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Per-exchange I/O bound outside the user's PIN wait: a peer that stops
+/// reading or answering after `Challenge` cannot park a thread for minutes.
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Best-effort bound for `Msg::Refused` so declining or expiring a stalled
+/// peer returns promptly.
+const REFUSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
@@ -104,7 +104,6 @@ pub enum Msg {
     /// (shown with the PIN prompt; the host pairs only if the sealed
     /// `Extras::agent` and name say the same).
     Hello {
-        version: u32,
         name: String,
         spake: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -137,6 +136,10 @@ struct Sealed {
     name: String,
     x25519: String,
     mlkem: String,
+    /// Host to client only: the host's WireGuard tunnel UDP port, authenticated
+    /// under the pairing key so a peer in the middle cannot redirect it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
     /// Host to client only: the client's rendezvous secret (base64): see
     /// [`Extras`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,32 +176,49 @@ impl std::fmt::Debug for Extras {
 }
 
 impl Extras {
-    fn into_sealed(self, name: &str, id: &PublicIdentity) -> Sealed {
+    fn into_sealed(self, name: &str, id: &PublicIdentity, port: Option<u16>) -> Sealed {
         let (x25519, mlkem) = id.to_b64();
         Sealed {
             name: name.to_string(),
             x25519,
             mlkem,
+            port,
             rendezvous_secret: self.rendezvous_secret.map(|k| b64().encode(k)),
             agent: self.agent,
         }
     }
 
-    fn from_sealed(s: &Sealed) -> Extras {
-        let key = |v: &Option<String>| {
-            v.as_ref()
-                .and_then(|t| b64().decode(t).ok())
-                .and_then(|b| b.try_into().ok())
+    fn from_sealed(s: &Sealed) -> Result<Extras, PairError> {
+        let rendezvous_secret = match &s.rendezvous_secret {
+            None => None,
+            Some(t) => {
+                let raw = Zeroizing::new(
+                    b64()
+                        .decode(t)
+                        .map_err(|_| PairError::Protocol("bad rendezvous secret".into()))?,
+                );
+                let key: [u8; 32] = raw
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| PairError::Protocol("bad rendezvous secret".into()))?;
+                Some(key)
+            }
         };
-        Extras {
-            rendezvous_secret: key(&s.rendezvous_secret),
+        Ok(Extras {
+            rendezvous_secret,
             agent: s.agent,
-        }
+        })
     }
 }
 
 pub fn write_msg(s: &mut impl Write, m: &Msg) -> Result<(), PairError> {
     let body = serde_json::to_vec(m).map_err(|e| PairError::Protocol(e.to_string()))?;
+    if body.len() > MAX_FRAME {
+        return Err(PairError::Protocol(format!(
+            "frame of {} bytes",
+            body.len()
+        )));
+    }
     s.write_all(&(body.len() as u32).to_be_bytes())?;
     s.write_all(&body)?;
     s.flush()?;
@@ -222,20 +242,30 @@ struct Keys {
     seal: [u8; 32],
 }
 
-/// The pairing's keys, from both secrets: SPAKE2's (the PIN) and ML-KEM's.
-fn derive(spake: &[u8], kem: &[u8]) -> Keys {
-    let ikm = [spake, kem].concat();
-    let hk = hkdf::Hkdf::<Sha256>::new(Some(b"helio pairing v1: SPAKE2 + ML-KEM-768"), &ikm);
+impl Drop for Keys {
+    fn drop(&mut self) {
+        self.confirm.zeroize();
+        self.seal.zeroize();
+    }
+}
+
+/// The pairing's keys, from both secrets (SPAKE2 and ML-KEM-768) bound to the
+/// exchange transcript hash so neither `confirm` nor `seal` can be separated
+/// from the public messages and KEM ciphertext.
+fn derive(spake: &[u8], kem: &[u8], transcript: &[u8; 32]) -> Keys {
+    let ikm = Zeroizing::new([spake, kem].concat());
+    let hk = hkdf::Hkdf::<Sha256>::new(Some(b"helio pairing: SPAKE2 + ML-KEM-768"), &ikm);
     let mut confirm = [0u8; 32];
     let mut seal = [0u8; 32];
-    hk.expand(b"confirm", &mut confirm)
+    hk.expand_multi_info(&[b"confirm", transcript], &mut confirm)
         .expect("32 bytes is a valid length");
-    hk.expand(b"seal", &mut seal)
+    hk.expand_multi_info(&[b"seal", transcript], &mut seal)
         .expect("32 bytes is a valid length");
     Keys { confirm, seal }
 }
 
-/// What both sides said, in order: the confirmation covers all of it.
+/// What both sides said, in order: both the key derivation and the
+/// confirmation cover all of it.
 struct Transcript<'a> {
     msg_a: &'a [u8],
     msg_b: &'a [u8],
@@ -244,6 +274,16 @@ struct Transcript<'a> {
 }
 
 impl Transcript<'_> {
+    fn digest(&self) -> [u8; 32] {
+        let mut h = Sha256::new();
+        for part in [self.msg_a, self.msg_b, self.kem_key, self.kem_ct] {
+            // Length-prefixed: no two transcripts read the same.
+            h.update((part.len() as u32).to_be_bytes());
+            h.update(part);
+        }
+        h.finalize().into()
+    }
+
     fn mac(&self, keys: &Keys, who: &[u8]) -> Hmac<Sha256> {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&keys.confirm).expect("any key length");
         for part in [who, self.msg_a, self.msg_b, self.kem_key, self.kem_ct] {
@@ -272,28 +312,42 @@ fn kem_key(bytes: &[u8]) -> Result<EncapsulationKey768, PairError> {
 }
 
 // Each direction seals exactly once under a key unique to this pairing, so a
-// fixed per-direction nonce never repeats.
-fn seal(keys: &Keys, direction: u8, s: &Sealed) -> String {
+// fixed per-direction nonce never repeats. The transcript hash is bound as AAD.
+fn seal(keys: &Keys, direction: u8, aad: &[u8; 32], s: &Sealed) -> String {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&keys.seal));
     let mut nonce = [0u8; 12];
     nonce[0] = direction;
-    let plain = serde_json::to_vec(s).expect("serializable");
+    let plain = Zeroizing::new(serde_json::to_vec(s).expect("serializable"));
     let sealed = cipher
-        .encrypt(Nonce::from_slice(&nonce), plain.as_ref())
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: plain.as_ref(),
+                aad,
+            },
+        )
         .expect("encryption cannot fail");
     b64().encode(sealed)
 }
 
-fn open(keys: &Keys, direction: u8, text: &str) -> Result<Sealed, PairError> {
+fn open(keys: &Keys, direction: u8, aad: &[u8; 32], text: &str) -> Result<Sealed, PairError> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&keys.seal));
     let mut nonce = [0u8; 12];
     nonce[0] = direction;
     let raw = b64()
         .decode(text)
         .map_err(|_| PairError::Protocol("bad base64".into()))?;
-    let plain = cipher
-        .decrypt(Nonce::from_slice(&nonce), raw.as_ref())
-        .map_err(|_| PairError::Protocol("sealed identity failed to open".into()))?;
+    let plain = Zeroizing::new(
+        cipher
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: raw.as_ref(),
+                    aad,
+                },
+            )
+            .map_err(|_| PairError::Protocol("sealed identity failed to open".into()))?,
+    );
     serde_json::from_slice(&plain).map_err(|e| PairError::Protocol(e.to_string()))
 }
 
@@ -328,10 +382,17 @@ fn rearranges_text(c: char) -> bool {
     )
 }
 
-/// A random 4-digit PIN, as Moonlight shows.
+/// A uniform random 4-digit PIN, as Moonlight shows.
 pub fn new_pin() -> String {
-    let n = rand_core::RngCore::next_u32(&mut rand_core::OsRng) % 10_000;
-    format!("{n:04}")
+    // Reject the tail above the largest multiple of 10,000 so every PIN is
+    // equally likely.
+    const LIMIT: u32 = (u32::MAX / 10_000) * 10_000;
+    loop {
+        let n = rand_core::RngCore::next_u32(&mut rand_core::OsRng);
+        if n < LIMIT {
+            return format!("{:04}", n % 10_000);
+        }
+    }
 }
 
 const CLIENT_ID: &[u8] = b"helio client";
@@ -341,6 +402,8 @@ const HOST_ID: &[u8] = b"helio host";
 #[derive(Debug, Clone)]
 pub struct PairedHost {
     pub name: String,
+    /// The host's WireGuard tunnel UDP port, authenticated in `Msg::Welcome`.
+    pub port: u16,
     pub public: PublicIdentity,
     pub extras: Extras,
 }
@@ -417,7 +480,7 @@ fn pair_inner(
     if cancel.is_cancelled() {
         return Err(PairError::Cancelled);
     }
-    s.set_read_timeout(Some(PIN_TIMEOUT + Duration::from_secs(30)))?;
+    s.set_write_timeout(Some(IO_TIMEOUT))?;
     let (state, msg_a) = Spake2::<Ed25519Group>::start_a(
         &Password::new(pin.as_bytes()),
         &Identity::new(CLIENT_ID),
@@ -429,7 +492,6 @@ fn pair_inner(
     write_msg(
         &mut s,
         &Msg::Hello {
-            version: VERSION,
             name: client_name.to_string(),
             spake: b64().encode(&msg_a),
             agent: extras.agent,
@@ -437,13 +499,27 @@ fn pair_inner(
         },
     )?;
 
+    let deadline = Instant::now() + PIN_TIMEOUT + Duration::from_secs(30);
     let mut on_waiting = Some(on_waiting);
     let (msg_b, host_confirm, kem_ct) = loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| {
+                PairError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "timed out waiting for the host",
+                ))
+            })?;
+        s.set_read_timeout(Some(left))?;
         match read_msg(&mut s)? {
             Msg::Waiting => {
-                if let Some(f) = on_waiting.take() {
-                    f();
-                }
+                // The host sends `Waiting` once; rejecting repeats stops a
+                // peer from keeping this connection open past `PIN_TIMEOUT`.
+                let Some(f) = on_waiting.take() else {
+                    return Err(PairError::Protocol("duplicate waiting message".into()));
+                };
+                f();
             }
             Msg::Challenge {
                 spake,
@@ -465,34 +541,45 @@ fn pair_inner(
             other => return Err(PairError::Protocol(format!("unexpected {other:?}"))),
         }
     };
-    let shared = state.finish(&msg_b).map_err(|_| PairError::WrongPin)?;
+    let shared = Zeroizing::new(state.finish(&msg_b).map_err(|_| PairError::WrongPin)?);
     let ct: [u8; KEM_CT_LEN] = kem_ct
         .as_slice()
         .try_into()
         .map_err(|_| PairError::Protocol("bad ML-KEM ciphertext".into()))?;
-    let kem_shared = dk.decapsulate(&ct.into());
-    let keys = derive(&shared, &kem_shared);
+    let kem_shared: Zeroizing<[u8; 32]> = Zeroizing::new(dk.decapsulate(&ct.into()).into());
     let t = Transcript {
         msg_a: &msg_a,
         msg_b: &msg_b,
         kem_key: &kem_key,
         kem_ct: &kem_ct,
     };
+    let transcript_hash = t.digest();
+    let keys = derive(&shared, &*kem_shared, &transcript_hash);
     if !verify_tag(&keys, HOST_ID, &t, &host_confirm) {
         return Err(PairError::WrongPin);
     }
     let proof = Msg::Proof {
         confirm: b64().encode(confirm_tag(&keys, CLIENT_ID, &t)),
-        sealed: seal(&keys, 0, &extras.into_sealed(client_name, identity)),
+        sealed: seal(
+            &keys,
+            0,
+            &transcript_hash,
+            &extras.into_sealed(client_name, identity, None),
+        ),
     };
     write_msg(&mut s, &proof)?;
+    s.set_read_timeout(Some(IO_TIMEOUT))?;
     match read_msg(&mut s)? {
         Msg::Welcome { sealed } => {
-            let host = open(&keys, 1, &sealed)?;
+            let host = open(&keys, 1, &transcript_hash, &sealed)?;
+            let port = host
+                .port
+                .ok_or_else(|| PairError::Protocol("missing host port".into()))?;
             Ok(PairedHost {
                 public: public_of(&host)?,
-                extras: Extras::from_sealed(&host),
-                name: host.name,
+                extras: Extras::from_sealed(&host)?,
+                name: shown_name(&host.name),
+                port,
             })
         }
         Msg::Refused { reason } => Err(PairError::Refused(reason)),
@@ -504,6 +591,7 @@ fn pair_inner(
 pub fn host_info(addr: SocketAddr) -> Result<(String, String, String, u16), PairError> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
     s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    s.set_write_timeout(Some(Duration::from_secs(3)))?;
     write_msg(&mut s, &Msg::Info)?;
     match read_msg(&mut s)? {
         Msg::HostInfo {
@@ -519,13 +607,25 @@ pub fn host_info(addr: SocketAddr) -> Result<(String, String, String, u16), Pair
 /// Host side: a client asking to pair, waiting for the PIN.
 pub struct PairRequest {
     pub client_name: String,
-    /// The client says it is an AI agent (for the prompt; `complete` pairs
+    /// The client says it is an AI agent (for the prompt; `verify` pairs
     /// only if the sealed extras say the same).
     pub agent: bool,
     pub peer: SocketAddr,
     stream: TcpStream,
     msg_a: Vec<u8>,
     kem_key: Vec<u8>,
+}
+
+/// Host side after the PIN and sealed client identity have both been verified,
+/// ready for the host to persist the client and then send `Msg::Welcome` (or
+/// `Msg::Refused` if saving failed).
+pub struct VerifiedClient {
+    pub client_name: String,
+    pub public: PublicIdentity,
+    pub extras: Extras,
+    stream: TcpStream,
+    keys: Keys,
+    transcript_hash: [u8; 32],
 }
 
 pub enum Incoming {
@@ -545,7 +645,8 @@ pub struct HostDescription {
 /// request is returned after telling the client the prompt is up.
 pub fn accept(mut stream: TcpStream, me: &HostDescription) -> Result<Incoming, PairError> {
     let peer = stream.peer_addr()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
     match read_msg(&mut stream)? {
         Msg::Info => {
             write_msg(
@@ -560,27 +661,11 @@ pub fn accept(mut stream: TcpStream, me: &HostDescription) -> Result<Incoming, P
             Ok(Incoming::Info)
         }
         Msg::Hello {
-            version,
             name,
             spake,
             agent,
             kem,
         } => {
-            if version != VERSION {
-                let reason = if version < VERSION {
-                    "This host is newer than the device pairing with it: update Helio (or \
-                        the agent) to pair with it."
-                } else {
-                    "This host is older than the device pairing with it: update Helio Host to pair."
-                };
-                let _ = write_msg(
-                    &mut stream,
-                    &Msg::Refused {
-                        reason: reason.into(),
-                    },
-                );
-                return Err(PairError::Protocol(format!("pairing version {version}")));
-            }
             let msg_a = b64()
                 .decode(spake)
                 .map_err(|_| PairError::Protocol("bad base64".into()))?;
@@ -588,6 +673,7 @@ pub fn accept(mut stream: TcpStream, me: &HostDescription) -> Result<Incoming, P
                 .decode(kem)
                 .map_err(|_| PairError::Protocol("bad base64".into()))?;
             if let Err(e) = self::kem_key(&kem_key) {
+                let _ = stream.set_write_timeout(Some(REFUSE_TIMEOUT));
                 let _ = write_msg(
                     &mut stream,
                     &Msg::Refused {
@@ -628,6 +714,7 @@ impl PairRequest {
 
     /// Refuse without a PIN (the user declined, or it timed out).
     pub fn refuse(mut self, reason: &str) {
+        let _ = self.stream.set_write_timeout(Some(REFUSE_TIMEOUT));
         let _ = write_msg(
             &mut self.stream,
             &Msg::Refused {
@@ -636,30 +723,28 @@ impl PairRequest {
         );
     }
 
-    /// Finish with the PIN the user typed, sending `extras` (the client's
-    /// rendezvous secret). Returns the client's name, keys and extras.
-    pub fn complete(
-        mut self,
-        pin: &str,
-        host_name: &str,
-        host: &PublicIdentity,
-        extras: &Extras,
-    ) -> Result<(String, PublicIdentity, Extras), PairError> {
+    /// Verify the PIN and open the client's sealed identity without sending
+    /// `Msg::Welcome` yet, so the host can persist the client before telling
+    /// it pairing succeeded.
+    pub fn verify(mut self, pin: &str) -> Result<VerifiedClient, PairError> {
         let (state, msg_b) = Spake2::<Ed25519Group>::start_b(
             &Password::new(pin.trim().as_bytes()),
             &Identity::new(CLIENT_ID),
             &Identity::new(HOST_ID),
         );
-        let shared = state.finish(&self.msg_a).map_err(|_| PairError::WrongPin)?;
+        let shared = Zeroizing::new(state.finish(&self.msg_a).map_err(|_| PairError::WrongPin)?);
         let (ct, kem_shared) = kem_key(&self.kem_key)?.encapsulate();
+        let kem_shared: Zeroizing<[u8; 32]> = Zeroizing::new(kem_shared.into());
         let kem_ct = ct.to_vec();
-        let keys = derive(&shared, &kem_shared);
         let t = Transcript {
             msg_a: &self.msg_a,
             msg_b: &msg_b,
             kem_key: &self.kem_key,
             kem_ct: &kem_ct,
         };
+        let transcript_hash = t.digest();
+        let keys = derive(&shared, &*kem_shared, &transcript_hash);
+        self.stream.set_write_timeout(Some(IO_TIMEOUT))?;
         write_msg(
             &mut self.stream,
             &Msg::Challenge {
@@ -668,8 +753,7 @@ impl PairRequest {
                 kem: b64().encode(&kem_ct),
             },
         )?;
-        self.stream
-            .set_read_timeout(Some(Duration::from_secs(10)))?;
+        self.stream.set_read_timeout(Some(IO_TIMEOUT))?;
         let (confirm, sealed) = match read_msg(&mut self.stream) {
             Ok(Msg::Proof { confirm, sealed }) => (confirm, sealed),
             // A client whose PIN differs rejects our confirmation and hangs up.
@@ -682,13 +766,14 @@ impl PairRequest {
         if !verify_tag(&keys, CLIENT_ID, &t, &tag) {
             return Err(PairError::WrongPin);
         }
-        let client = open(&keys, 0, &sealed)?;
+        let client = open(&keys, 0, &transcript_hash, &sealed)?;
         let public = public_of(&client)?;
         // The prompt showed the Hello, which is not sealed: someone on the
         // way could have changed it (a person's device shown, an agent
         // recorded). What the person typing the PIN saw must be what the
         // device says under the PIN's key, or nothing is paired.
         if client.agent != self.agent || shown_name(&client.name) != self.client_name {
+            let _ = self.stream.set_write_timeout(Some(REFUSE_TIMEOUT));
             let _ = write_msg(
                 &mut self.stream,
                 &Msg::Refused {
@@ -701,13 +786,71 @@ impl PairRequest {
                 "the request the host showed is not the one the device sealed".into(),
             ));
         }
+        let extras = Extras::from_sealed(&client)?;
+        Ok(VerifiedClient {
+            client_name: self.client_name,
+            public,
+            extras,
+            stream: self.stream,
+            keys,
+            transcript_hash,
+        })
+    }
+
+    /// Finish with the PIN the user typed, sending `host_port` and `extras`
+    /// (the client's rendezvous secret). Returns the client's name, keys and
+    /// extras.
+    pub fn complete(
+        self,
+        pin: &str,
+        host_name: &str,
+        host_port: u16,
+        host: &PublicIdentity,
+        extras: &Extras,
+    ) -> Result<(String, PublicIdentity, Extras), PairError> {
+        let verified = self.verify(pin)?;
+        let result = (
+            verified.client_name.clone(),
+            verified.public.clone(),
+            verified.extras,
+        );
+        verified.welcome(host_name, host_port, host, extras)?;
+        Ok(result)
+    }
+}
+
+impl VerifiedClient {
+    /// Send the host's sealed identity, tunnel port and rendezvous secret.
+    pub fn welcome(
+        mut self,
+        host_name: &str,
+        host_port: u16,
+        host: &PublicIdentity,
+        extras: &Extras,
+    ) -> Result<(), PairError> {
+        self.stream.set_write_timeout(Some(IO_TIMEOUT))?;
         write_msg(
             &mut self.stream,
             &Msg::Welcome {
-                sealed: seal(&keys, 1, &extras.into_sealed(host_name, host)),
+                sealed: seal(
+                    &self.keys,
+                    1,
+                    &self.transcript_hash,
+                    &extras.into_sealed(host_name, host, Some(host_port)),
+                ),
             },
-        )?;
-        Ok((self.client_name, public, Extras::from_sealed(&client)))
+        )
+    }
+
+    /// Tell the client pairing failed (for example when saving it failed).
+    pub fn refuse(mut self, reason: &str) {
+        let _ = self.stream.set_write_timeout(Some(REFUSE_TIMEOUT));
+        let _ = write_msg(
+            &mut self.stream,
+            &Msg::Refused {
+                reason: reason.to_string(),
+            },
+        );
     }
 }
 
@@ -785,7 +928,7 @@ mod tests {
             match accept(stream, &me)? {
                 Incoming::Pair(req) => {
                     assert_eq!(req.client_name, "mac");
-                    req.complete(pin, "box", &h, &HOST_EXTRAS)
+                    req.complete(pin, "box", me.port, &h, &HOST_EXTRAS)
                 }
                 Incoming::Info => unreachable!(),
             }
@@ -814,6 +957,7 @@ mod tests {
         .unwrap();
         assert!(waited);
         assert_eq!(paired.name, "box");
+        assert_eq!(paired.port, 47800);
         assert_eq!(paired.public, host_public);
         assert_eq!(
             paired.extras, HOST_EXTRAS,
@@ -854,36 +998,6 @@ mod tests {
         let r = pair_client(addr, "mac", &client, "4821", || {});
         assert!(matches!(r, Err(PairError::WrongPin)), "{r:?}");
         assert!(matches!(host.join().unwrap(), Err(PairError::WrongPin)));
-    }
-
-    #[test]
-    fn an_old_client_is_told_to_update() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let host = std::thread::spawn(move || {
-            let (s, _) = listener.accept().unwrap();
-            let me = HostDescription {
-                name: "box".into(),
-                id: "id".into(),
-                version: "3".into(),
-                port: 47800,
-            };
-            accept(s, &me).map(|_| ())
-        });
-        let mut s = TcpStream::connect(addr).unwrap();
-        let older = Msg::Hello {
-            version: VERSION - 1,
-            name: "older".into(),
-            spake: b64().encode([0u8; 33]),
-            agent: false,
-            kem: String::new(),
-        };
-        write_msg(&mut s, &older).unwrap();
-        match read_msg(&mut s).unwrap() {
-            Msg::Refused { reason } => assert!(reason.contains("update Helio"), "{reason}"),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-        assert!(host.join().unwrap().is_err(), "the host goes no further");
     }
 
     /// Between client and host, changing the ML-KEM ciphertext on its way:
@@ -976,7 +1090,10 @@ mod tests {
             };
             let shown = (req.client_name.clone(), req.agent);
             let host = Keys2::generate().public().clone();
-            (shown, req.complete(pin, "box", &host, &HOST_EXTRAS))
+            (
+                shown,
+                req.complete(pin, "box", me.port, &host, &HOST_EXTRAS),
+            )
         });
         (addr, t)
     }
@@ -1002,13 +1119,11 @@ mod tests {
     fn hello_as(m: Msg, name: Option<&str>, agent: bool) -> Msg {
         match m {
             Msg::Hello {
-                version,
                 name: said,
                 spake,
                 kem,
                 ..
             } => Msg::Hello {
-                version,
                 name: name.map_or(said, str::to_string),
                 spake,
                 agent,
@@ -1060,15 +1175,106 @@ mod tests {
     }
 
     #[test]
-    fn both_secrets_make_the_keys() {
-        let a = derive(&[1; 32], &[2; 32]);
-        let b = derive(&[1; 32], &[3; 32]);
+    fn both_secrets_and_transcript_make_the_keys() {
+        let t1 = [7; 32];
+        let t2 = [8; 32];
+        let a = derive(&[1; 32], &[2; 32], &t1);
+        let b = derive(&[1; 32], &[3; 32], &t1);
         assert_ne!(a.seal, b.seal, "the ML-KEM secret changes the keys");
         assert_ne!(
             a.confirm,
-            derive(&[4; 32], &[2; 32]).confirm,
+            derive(&[4; 32], &[2; 32], &t1).confirm,
             "and so does SPAKE2's"
         );
+        let c = derive(&[1; 32], &[2; 32], &t2);
+        assert_ne!(a.confirm, c.confirm, "and so does the transcript");
+        assert_ne!(a.seal, c.seal, "and the sealing key binds the transcript");
+
+        let id = Keys2::generate().public().clone();
+        let sealed = seal(
+            &a,
+            0,
+            &t1,
+            &Extras::default().into_sealed("mac", &id, Some(47800)),
+        );
+        assert!(open(&a, 0, &t1, &sealed).is_ok());
+        assert!(
+            open(&a, 0, &t2, &sealed).is_err(),
+            "a different transcript AAD must fail AEAD verification"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_waiting_message_is_rejected() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = read_msg(&mut s).unwrap();
+            write_msg(&mut s, &Msg::Waiting).unwrap();
+            write_msg(&mut s, &Msg::Waiting).unwrap();
+        });
+        let client = Keys2::generate().public().clone();
+        let r = pair_client(addr, "mac", &client, "4821", || {});
+        assert!(matches!(r, Err(PairError::Protocol(_))), "{r:?}");
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn a_malformed_rendezvous_secret_fails_instead_of_dropping() {
+        let id = Keys2::generate().public().clone();
+        let mut s = Extras::default().into_sealed("box", &id, Some(47800));
+        s.rendezvous_secret = Some("not-valid-base64!!!".into());
+        assert!(matches!(
+            Extras::from_sealed(&s),
+            Err(PairError::Protocol(_))
+        ));
+        s.rendezvous_secret = Some(b64().encode([1u8; 16]));
+        assert!(matches!(
+            Extras::from_sealed(&s),
+            Err(PairError::Protocol(_))
+        ));
+    }
+
+    #[test]
+    fn a_verified_client_can_be_refused_before_welcome() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let host = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let me = HostDescription {
+                name: "box".into(),
+                id: "id".into(),
+                version: "3".into(),
+                port: 47800,
+            };
+            let Ok(Incoming::Pair(req)) = accept(stream, &me) else {
+                panic!("expected a pairing request")
+            };
+            let verified = req.verify("4821").unwrap();
+            assert_eq!(verified.client_name, "mac");
+            verified.refuse("disk full");
+        });
+        let client = Keys2::generate().public().clone();
+        let r = pair_client(addr, "mac", &client, "4821", || {});
+        assert!(
+            matches!(r, Err(PairError::Refused(ref m)) if m == "disk full"),
+            "{r:?}"
+        );
+        host.join().unwrap();
+    }
+
+    #[test]
+    fn an_oversized_outbound_frame_is_rejected() {
+        let mut buf = Vec::new();
+        let big = Msg::Refused {
+            reason: "x".repeat(MAX_FRAME + 1),
+        };
+        assert!(matches!(
+            write_msg(&mut buf, &big),
+            Err(PairError::Protocol(_))
+        ));
+        assert!(buf.is_empty());
     }
 
     #[test]

@@ -128,11 +128,15 @@ async fn status(State(web): State<Shared>, headers: HeaderMap) -> Response {
     let h = &web.host;
     let c = h.config.read().clone();
     // Out of the statement below: it locks the client list too, and a lock
-    // taken twice in one statement is a deadlock.
-    let (clients, pending) = {
-        let list = h.clients.lock();
-        (list.list().len(), h.pairing.list(&list))
-    };
+    // taken twice in one statement is a deadlock. Run on a blocking thread
+    // because expiring timed-out pairing requests writes `Msg::Refused`.
+    let host = h.clone();
+    let (clients, pending) = tokio::task::spawn_blocking(move || {
+        let list = host.clients.lock();
+        (list.list().len(), host.pairing.list(&list))
+    })
+    .await
+    .unwrap_or_default();
     Json(json!({
         "name": c.name,
         "id": h.endpoint.identity().public().short_id(),
@@ -171,7 +175,10 @@ fn grants() -> serde_json::Value {
 
 async fn pending(State(web): State<Shared>, headers: HeaderMap) -> Response {
     require_auth!(web, headers);
-    let list = web.host.pairing.list(&web.host.clients.lock());
+    let host = web.host.clone();
+    let list = tokio::task::spawn_blocking(move || host.pairing.list(&host.clients.lock()))
+        .await
+        .unwrap_or_default();
     Json(list).into_response()
 }
 
@@ -249,7 +256,11 @@ async fn decline(
 ) -> Response {
     require_auth!(web, headers);
     tracing::info!(request = id, "API: pairing request declined");
-    Json(json!({"ok": web.host.pairing.decline(id)})).into_response()
+    let host = web.host.clone();
+    let ok = tokio::task::spawn_blocking(move || host.pairing.decline(id))
+        .await
+        .unwrap_or(false);
+    Json(json!({"ok": ok})).into_response()
 }
 
 async fn clients(State(web): State<Shared>, headers: HeaderMap) -> Response {
