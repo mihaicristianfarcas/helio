@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::scroll::{windows_notch_pixels, DEFAULT_LINES};
@@ -252,6 +252,8 @@ struct Typist {
     jobs: Option<Sender<Job>>,
     /// Queued and not yet sent.
     pending: Arc<AtomicUsize>,
+    /// Notified when `pending` reaches zero so [`Typist::cancel`] does not spin.
+    idle: Arc<(Mutex<()>, Condvar)>,
     /// Jobs queued before a bump are dropped (`release_all`).
     generation: Arc<AtomicU64>,
     /// When this thread last sent something.
@@ -269,9 +271,15 @@ impl Typist {
     fn spawn() -> Typist {
         let (tx, rx) = mpsc::channel::<Job>();
         let pending = Arc::new(AtomicUsize::new(0));
+        let idle = Arc::new((Mutex::new(()), Condvar::new()));
         let generation = Arc::new(AtomicU64::new(0));
         let sent = Arc::new(Mutex::new(None));
-        let (p, g, s) = (pending.clone(), generation.clone(), sent.clone());
+        let (p, i, g, s) = (
+            pending.clone(),
+            idle.clone(),
+            generation.clone(),
+            sent.clone(),
+        );
         let spawned = std::thread::Builder::new()
             .name("typist".into())
             .spawn(move || {
@@ -293,7 +301,10 @@ impl Typist {
                             last = Some(now);
                         }
                     }
-                    p.fetch_sub(1, Ordering::AcqRel);
+                    if p.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        let _guard = i.0.lock().unwrap_or_else(|e| e.into_inner());
+                        i.1.notify_all();
+                    }
                 }
             });
         if let Err(e) = &spawned {
@@ -302,6 +313,7 @@ impl Typist {
         Typist {
             jobs: spawned.ok().map(|_| tx),
             pending,
+            idle,
             generation,
             sent,
         }
@@ -323,7 +335,10 @@ impl Typist {
             generation: self.generation.load(Ordering::Acquire),
         };
         if let Err(mpsc::SendError(job)) = jobs.send(job) {
-            self.pending.fetch_sub(1, Ordering::AcqRel);
+            if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let _guard = self.idle.0.lock().unwrap_or_else(|e| e.into_inner());
+                self.idle.1.notify_all();
+            }
             return Some(job.inputs);
         }
         None
@@ -332,9 +347,21 @@ impl Typist {
     /// Drop what is queued, and wait (briefly) for what is being sent.
     fn cancel(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
-        let until = Instant::now() + Duration::from_millis(250);
-        while self.busy() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(1));
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let mut guard = self.idle.0.lock().unwrap_or_else(|e| e.into_inner());
+        while self.busy() {
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                break;
+            };
+            let (g, _) = self
+                .idle
+                .1
+                .wait_timeout(guard, left)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = g;
         }
     }
 }
@@ -562,5 +589,27 @@ pub fn sync_thread_desktop() -> bool {
             }
             Err(_) => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typist_cancel_wakes_immediately_when_pending_reaches_zero() {
+        let typist = Typist::spawn();
+        // Empty input batches go through the worker without calling SendInput.
+        for _ in 0..8 {
+            assert!(typist.queue(Vec::new(), true).is_none());
+        }
+        let started = Instant::now();
+        typist.cancel();
+        assert!(!typist.busy());
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "typist cancel took {:?}",
+            started.elapsed()
+        );
     }
 }

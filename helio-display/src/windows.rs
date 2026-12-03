@@ -25,8 +25,7 @@ use crate::state::{self, SavedState};
 use crate::sudovda::Device;
 use crate::{ActiveDisplay, DisplayControl, DisplayError, DisplayMode};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Devices::Display::*;
@@ -651,10 +650,15 @@ pub fn virtual_display_present() -> bool {
 // Keepalive
 // ---------------------------------------------------------------------------
 
-struct Keepalive {
-    stop: Arc<AtomicBool>,
+#[derive(Default)]
+struct KeepaliveState {
+    stop: bool,
     /// Keep the display on too (see `keep_display_on`).
-    display_on: Arc<AtomicBool>,
+    display_on: bool,
+}
+
+struct Keepalive {
+    state: Arc<(Mutex<KeepaliveState>, Condvar)>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -662,10 +666,8 @@ impl Keepalive {
     /// The thread opens its OWN device handle. Any ioctl on any handle resets
     /// the driver's global countdown, and this avoids making `Device` `Send`.
     fn start() -> Keepalive {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = Arc::clone(&stop);
-        let display_on = Arc::new(AtomicBool::new(false));
-        let display_on_thread = Arc::clone(&display_on);
+        let state = Arc::new((Mutex::new(KeepaliveState::default()), Condvar::new()));
+        let state_thread = Arc::clone(&state);
         let handle = std::thread::Builder::new()
             .name("vdd-keepalive".into())
             .spawn(move || {
@@ -696,12 +698,10 @@ impl Keepalive {
                 // display is even usable, for monitors the session then turns
                 // off. The system stays up from the start.
                 unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-                let mut display_inhibited = false;
-
-                let mut last = Instant::now() - PING_EVERY;
-                while !stop_thread.load(Ordering::Relaxed) {
-                    if !display_inhibited && display_on_thread.load(Ordering::Acquire) {
-                        display_inhibited = true;
+                run_keepalive_loop(
+                    &state_thread,
+                    PING_EVERY,
+                    || {
                         let previous = unsafe {
                             SetThreadExecutionState(
                                 ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED,
@@ -715,16 +715,13 @@ impl Keepalive {
                         } else {
                             tracing::info!("display sleep inhibited for the session");
                         }
-                    }
-                    if last.elapsed() >= PING_EVERY {
+                    },
+                    || {
                         if let Err(e) = device.ping() {
                             tracing::warn!(error = %e, "VDD keepalive ping failed");
                         }
-                        last = Instant::now();
-                    }
-                    // Poll finer than the ping interval so stopping is prompt.
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+                    },
+                );
 
                 // Drop the inhibit. Not strictly required -- the flags die with
                 // the thread -- but doing it explicitly means the log says so
@@ -735,24 +732,86 @@ impl Keepalive {
             })
             .expect("spawning the keepalive thread");
         Keepalive {
-            stop,
-            display_on,
+            state,
             handle: Some(handle),
         }
+    }
+
+    fn is_display_on(&self) -> bool {
+        self.state
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .display_on
     }
 
     /// Keep the display on from now on, and wake it if it is off: the
     /// session's desktop needs composing.
     fn keep_display_on(&self) {
-        if !self.display_on.swap(true, Ordering::AcqRel) {
+        let first = {
+            let mut s = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
+            let was = s.display_on;
+            s.display_on = true;
+            !was
+        };
+        if first {
+            self.state.1.notify_all();
             wake_displays();
         }
     }
 
     fn stop(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        {
+            let mut s = self.state.0.lock().unwrap_or_else(|e| e.into_inner());
+            s.stop = true;
+        }
+        self.state.1.notify_all();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
+        }
+    }
+}
+
+/// Drive the keepalive thread until `stop` is signalled, running `on_display_on`
+/// once when `display_on` flips true and `on_ping` every `ping_every`. Parks on
+/// the condvar between pings so `keep_display_on` and `stop` wake immediately
+/// without polling.
+fn run_keepalive_loop(
+    state: &(Mutex<KeepaliveState>, Condvar),
+    ping_every: Duration,
+    mut on_display_on: impl FnMut(),
+    mut on_ping: impl FnMut(),
+) {
+    let mut display_inhibited = false;
+    let mut next_ping = Instant::now();
+    loop {
+        let (stop, want_display) = {
+            let mut s = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if s.stop || (!display_inhibited && s.display_on) {
+                    break (s.stop, s.display_on);
+                }
+                let now = Instant::now();
+                if now >= next_ping {
+                    break (false, s.display_on);
+                }
+                let (guard, _) = state
+                    .1
+                    .wait_timeout(s, next_ping - now)
+                    .unwrap_or_else(|e| e.into_inner());
+                s = guard;
+            }
+        };
+        if stop {
+            break;
+        }
+        if !display_inhibited && want_display {
+            display_inhibited = true;
+            on_display_on();
+        }
+        if Instant::now() >= next_ping {
+            on_ping();
+            next_ping = Instant::now() + ping_every;
         }
     }
 }
@@ -1050,7 +1109,7 @@ impl WindowsDisplay {
             std::thread::sleep(ARRIVAL_POLL);
             // Not there yet with the displays off: perhaps Windows waits for
             // them. Wake them, as before.
-            if started.elapsed() >= ARRIVE_ASLEEP && !keepalive.display_on.load(Ordering::Acquire) {
+            if started.elapsed() >= ARRIVE_ASLEEP && !keepalive.is_display_on() {
                 tracing::info!(
                     "the virtual display has not arrived with the displays off; waking them"
                 );
@@ -1377,5 +1436,72 @@ impl Drop for WindowsDisplay {
         if self.active.is_some() {
             let _ = self.restore();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn keepalive_loop_wakes_immediately_on_display_on_and_stop() {
+        let state = Arc::new((Mutex::new(KeepaliveState::default()), Condvar::new()));
+        let pings = Arc::new(AtomicUsize::new(0));
+        let display_on_calls = Arc::new(AtomicUsize::new(0));
+        let (first_ping_tx, first_ping_rx) = std::sync::mpsc::channel();
+        let (display_tx, display_rx) = std::sync::mpsc::channel();
+
+        let t = {
+            let (state, pings, display_on_calls) =
+                (state.clone(), pings.clone(), display_on_calls.clone());
+            std::thread::spawn(move || {
+                run_keepalive_loop(
+                    &state,
+                    Duration::from_secs(10),
+                    || {
+                        display_on_calls.fetch_add(1, Ordering::Relaxed);
+                        let _ = display_tx.send(());
+                    },
+                    || {
+                        if pings.fetch_add(1, Ordering::Relaxed) == 0 {
+                            let _ = first_ping_tx.send(());
+                        }
+                    },
+                );
+            })
+        };
+
+        first_ping_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("initial ping runs immediately");
+        assert_eq!(pings.load(Ordering::Relaxed), 1);
+
+        let t0 = Instant::now();
+        {
+            state.0.lock().unwrap().display_on = true;
+            state.1.notify_all();
+        }
+        display_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("display_on wakes loop immediately");
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "display_on took {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(display_on_calls.load(Ordering::Relaxed), 1);
+
+        let t1 = Instant::now();
+        {
+            state.0.lock().unwrap().stop = true;
+            state.1.notify_all();
+        }
+        t.join().unwrap();
+        assert!(
+            t1.elapsed() < Duration::from_millis(500),
+            "stop took {:?}",
+            t1.elapsed()
+        );
     }
 }

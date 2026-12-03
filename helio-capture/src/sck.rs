@@ -98,12 +98,77 @@ impl FrameOutput {
     }
 }
 
+/// Wakes the `audio-capture-watch` thread on shutdown or when macOS reports
+/// that the stream stopped, avoiding a 10 Hz sleep loop.
+#[derive(Default)]
+struct WatchWake {
+    state: Mutex<WatchState>,
+    cond: Condvar,
+}
+
+#[derive(Default)]
+struct WatchState {
+    stop: bool,
+    stream_stopped: bool,
+}
+
+impl WatchWake {
+    fn notify_stream_stopped(&self) {
+        {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.stream_stopped = true;
+        }
+        self.cond.notify_all();
+    }
+
+    fn stop(&self) {
+        {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.stop = true;
+        }
+        self.cond.notify_all();
+    }
+
+    /// Park until `deadline`, `stop()`, or `notify_stream_stopped()`. Returns
+    /// `false` once `stop()` has been called.
+    fn wait_until(&self, deadline: Instant) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.stop {
+            return false;
+        }
+        if s.stream_stopped {
+            s.stream_stopped = false;
+            return true;
+        }
+        let Some(wait) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            return true;
+        };
+        let (mut s, _) = self
+            .cond
+            .wait_timeout(s, wait)
+            .unwrap_or_else(|e| e.into_inner());
+        if s.stop {
+            return false;
+        }
+        s.stream_stopped = false;
+        true
+    }
+}
+
+struct StreamWatchIvars {
+    stopped: Arc<AtomicBool>,
+    wake: Option<Arc<WatchWake>>,
+}
+
 define_class!(
     /// Hears that macOS stopped a stream (the stream holds its delegate
     /// weakly: `Running` keeps it).
     #[unsafe(super(NSObject))]
     #[name = "HelioStreamWatch"]
-    #[ivars = Arc<AtomicBool>]
+    #[ivars = StreamWatchIvars]
     struct StreamWatch;
 
     unsafe impl NSObjectProtocol for StreamWatch {}
@@ -116,14 +181,18 @@ define_class!(
                 code = error.code(),
                 "macOS stopped the capture; starting it again"
             );
-            self.ivars().store(true, Ordering::Release);
+            let ivars = self.ivars();
+            ivars.stopped.store(true, Ordering::Release);
+            if let Some(wake) = &ivars.wake {
+                wake.notify_stream_stopped();
+            }
         }
     }
 );
 
 impl StreamWatch {
-    fn new(stopped: Arc<AtomicBool>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(stopped);
+    fn new(stopped: Arc<AtomicBool>, wake: Option<Arc<WatchWake>>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(StreamWatchIvars { stopped, wake });
         // SAFETY: NSObject's init on a freshly allocated object.
         unsafe { msg_send![super(this), init] }
     }
@@ -144,6 +213,7 @@ struct Running {
     stopped: Arc<AtomicBool>,
     /// It handed over nothing for `QUIET`: stopped without a word.
     quiet: AtomicBool,
+    wake: Option<Arc<WatchWake>>,
 }
 
 // SAFETY: ScreenCaptureKit objects are not thread-affine; the stream is
@@ -158,10 +228,11 @@ impl Running {
         output: &ProtocolObject<dyn SCStreamOutput>,
         kind: SCStreamOutputType,
         queue_name: &str,
+        wake: Option<Arc<WatchWake>>,
     ) -> Result<Running, CaptureError> {
         let display = find_display(display_id)?;
         let stopped = Arc::new(AtomicBool::new(false));
-        let watch = StreamWatch::new(stopped.clone());
+        let watch = StreamWatch::new(stopped.clone(), wake.clone());
         // SAFETY: ScreenCaptureKit's documented calls on objects made here;
         // the delegate and queue live as long as the stream (`Running`).
         unsafe {
@@ -190,6 +261,7 @@ impl Running {
                 _queue: queue,
                 stopped,
                 quiet: AtomicBool::new(false),
+                wake,
             })
         }
     }
@@ -205,6 +277,9 @@ impl Running {
                 what,
                 "the capture stopped without a word from macOS; starting it again"
             );
+            if let Some(wake) = &self.wake {
+                wake.notify_stream_stopped();
+            }
         }
     }
 }
@@ -380,6 +455,7 @@ impl SckCapture {
             ProtocolObject::from_ref(&*self.output),
             SCStreamOutputType::Screen,
             "helio-host.capture",
+            None,
         )
     }
 
@@ -508,11 +584,13 @@ fn describe(e: &NSError) -> String {
 /// channels they have. Called on ScreenCaptureKit's queue.
 pub type AudioSink = Box<dyn Fn(&[f32], usize) + Send + Sync>;
 
-/// The sound capture's sink, and how many buffers it has had (the watch
-/// tells a stopped stream by a gap).
+/// The sound capture's sink, and when it last received a buffer (ms since
+/// `epoch`; the watch tells a stopped stream by a `QUIET` gap while only waking
+/// every `QUIET` during normal audio).
 struct AudioIvars {
     sink: AudioSink,
-    heard: Arc<std::sync::atomic::AtomicU64>,
+    epoch: Instant,
+    last_heard_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
 define_class!(
@@ -534,17 +612,28 @@ define_class!(
             if kind != SCStreamOutputType::Audio {
                 return;
             }
-            self.ivars().heard.fetch_add(1, Ordering::Relaxed);
+            let ivars = self.ivars();
+            ivars
+                .last_heard_ms
+                .store(ivars.epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
             if let Some((pcm, channels)) = unsafe { interleaved(sample) } {
-                (self.ivars().sink)(&pcm, channels);
+                (ivars.sink)(&pcm, channels);
             }
         }
     }
 );
 
 impl AudioOutput {
-    fn new(sink: AudioSink, heard: Arc<std::sync::atomic::AtomicU64>) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(AudioIvars { sink, heard });
+    fn new(
+        sink: AudioSink,
+        epoch: Instant,
+        last_heard_ms: Arc<std::sync::atomic::AtomicU64>,
+    ) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(AudioIvars {
+            sink,
+            epoch,
+            last_heard_ms,
+        });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -587,8 +676,10 @@ unsafe fn interleaved(sample: &CMSampleBuffer) -> Option<(Vec<f32>, usize)> {
 struct AudioStream {
     running: Option<Running>,
     output: Retained<AudioOutput>,
-    /// Buffers the output has had.
-    heard: Arc<std::sync::atomic::AtomicU64>,
+    epoch: Instant,
+    /// When the output last received a buffer (ms since `epoch`).
+    last_heard_ms: Arc<std::sync::atomic::AtomicU64>,
+    wake: Arc<WatchWake>,
     display_id: u32,
 }
 
@@ -619,6 +710,7 @@ impl AudioStream {
                 ProtocolObject::from_ref(&*self.output),
                 SCStreamOutputType::Audio,
                 "helio-host.audio-capture",
+                Some(self.wake.clone()),
             )
         }
     }
@@ -628,7 +720,7 @@ impl AudioStream {
 /// Nothing pulls from it as `grab` does from the picture, so a thread of
 /// its own starts its stream again when macOS stops it.
 pub struct SckAudio {
-    stop: Arc<AtomicBool>,
+    wake: Arc<WatchWake>,
     watcher: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -636,29 +728,30 @@ impl SckAudio {
     /// ScreenCaptureKit captures sound alongside a display; any capturable
     /// one will do (`display_id`).
     pub fn new(display_id: u32, sink: AudioSink) -> Result<SckAudio, CaptureError> {
-        let heard = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let epoch = Instant::now();
+        let last_heard_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let wake = Arc::new(WatchWake::default());
         let mut audio = AudioStream {
             running: None,
-            output: AudioOutput::new(sink, heard.clone()),
-            heard,
+            output: AudioOutput::new(sink, epoch, last_heard_ms.clone()),
+            epoch,
+            last_heard_ms,
+            wake: wake.clone(),
             display_id,
         };
         audio.running = Some(audio.start()?);
-        let stop = Arc::new(AtomicBool::new(false));
         let watcher = {
-            let stop = stop.clone();
+            let wake = wake.clone();
             std::thread::Builder::new()
                 .name("audio-capture-watch".into())
                 .spawn(move || {
                     let mut next_try = Instant::now();
-                    // The count of buffers last seen, and since when.
-                    let mut heard = (0, Instant::now());
-                    while !stop.load(Ordering::Relaxed) {
-                        std::thread::sleep(Duration::from_millis(100));
-                        let now = audio.heard.load(Ordering::Relaxed);
-                        if now != heard.0 {
-                            heard = (now, Instant::now());
-                        } else if heard.1.elapsed() >= QUIET {
+                    let mut started_at = Instant::now();
+                    loop {
+                        let last_heard = audio.epoch
+                            + Duration::from_millis(audio.last_heard_ms.load(Ordering::Relaxed));
+                        let quiet_since = last_heard.max(started_at);
+                        if quiet_since.elapsed() >= QUIET {
                             if let Some(r) = &audio.running {
                                 r.mark_stopped("sound");
                             }
@@ -666,9 +759,21 @@ impl SckAudio {
                         if audio.running.as_ref().is_none_or(|r| r.stopped()) {
                             let mut running = audio.running.take();
                             if restart(&mut running, &mut next_try, "sound", || audio.start()) {
-                                heard.1 = Instant::now();
+                                started_at = Instant::now();
                             }
                             audio.running = running;
+                        }
+                        let deadline = if audio.running.as_ref().is_none_or(|r| r.stopped()) {
+                            next_try
+                        } else {
+                            let last_heard = audio.epoch
+                                + Duration::from_millis(
+                                    audio.last_heard_ms.load(Ordering::Relaxed),
+                                );
+                            last_heard.max(started_at) + QUIET
+                        };
+                        if !wake.wait_until(deadline) {
+                            break;
                         }
                     }
                     // Dropping `audio` stops its stream.
@@ -676,7 +781,7 @@ impl SckAudio {
                 .map_err(|e| CaptureError::Platform(format!("audio capture watch: {e}")))?
         };
         Ok(SckAudio {
-            stop,
+            wake,
             watcher: Some(watcher),
         })
     }
@@ -684,7 +789,7 @@ impl SckAudio {
 
 impl Drop for SckAudio {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.wake.stop();
         if let Some(w) = self.watcher.take() {
             let _ = w.join();
         }
@@ -694,4 +799,44 @@ impl Drop for SckAudio {
 /// A pixel format's four characters, for the log.
 fn fourcc(format: u32) -> String {
     String::from_utf8_lossy(&format.to_be_bytes()).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_wake_wakes_immediately_on_stream_stop_and_drop() {
+        let wake = Arc::new(WatchWake::default());
+
+        // Stream stop wakes wait_until and keeps the watcher running (returns true).
+        let t0 = Instant::now();
+        let w = wake.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            w.notify_stream_stopped();
+        });
+        assert!(wake.wait_until(Instant::now() + Duration::from_secs(5)));
+        stopper.join().unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "stream_stopped wake took {:?}",
+            t0.elapsed()
+        );
+
+        // Drop / stop wakes wait_until and tells the watcher to exit (returns false).
+        let t1 = Instant::now();
+        let w = wake.clone();
+        let dropper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            w.stop();
+        });
+        assert!(!wake.wait_until(Instant::now() + Duration::from_secs(5)));
+        dropper.join().unwrap();
+        assert!(
+            t1.elapsed() < Duration::from_millis(500),
+            "stop wake took {:?}",
+            t1.elapsed()
+        );
+    }
 }

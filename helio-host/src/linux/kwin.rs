@@ -25,7 +25,7 @@
 //! connection does (the host exiting).
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -81,8 +81,38 @@ const NOTCH: f64 = 15.0;
 
 /// How long KWin may take to make the output and its stream.
 const MAKE_WAIT: Duration = Duration::from_secs(10);
-/// How often the dispatch thread looks whether it should stop.
-const POLL_MS: i32 = 200;
+
+/// Linux `eventfd` used to wake `dispatch`'s `poll` immediately on drop without
+/// periodic timeout wakeups.
+struct EventFd(OwnedFd);
+
+impl EventFd {
+    fn new() -> Result<EventFd, String> {
+        // SAFETY: `eventfd` with valid flags returns a new fd or -1.
+        let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(format!("eventfd: {}", std::io::Error::last_os_error()));
+        }
+        // SAFETY: `fd` is a newly created valid file descriptor owned here.
+        Ok(EventFd(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn wake(&self) {
+        let one: u64 = 1;
+        // SAFETY: `self.0` is an open eventfd and `one` is an 8-byte buffer.
+        unsafe {
+            libc::write(
+                self.0.as_raw_fd(),
+                (&one as *const u64).cast(),
+                std::mem::size_of::<u64>(),
+            );
+        }
+    }
+
+    fn as_raw_fd(&self) -> libc::c_int {
+        self.0.as_raw_fd()
+    }
+}
 
 /// Whether KWin offers this program what a virtual output needs.
 pub fn available() -> Result<(), String> {
@@ -99,6 +129,7 @@ pub struct VirtualOutput {
     /// The output's size in KWin's (logical) coordinates.
     logical: (u32, u32),
     stop: Arc<AtomicBool>,
+    wake: Arc<EventFd>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -145,7 +176,7 @@ impl VirtualOutput {
         let deadline = Instant::now() + MAKE_WAIT;
         let node = loop {
             queue
-                .roundtrip(&mut state)
+                .dispatch_pending(&mut state)
                 .map_err(|e| format!("KWin: {e}"))?;
             if let Some(e) = state.failed.take() {
                 return Err(format!("KWin made no virtual output: {e}"));
@@ -155,13 +186,48 @@ impl VirtualOutput {
                     break node;
                 }
             }
-            if Instant::now() > deadline {
+            conn.flush().map_err(|e| format!("KWin: {e}"))?;
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
                 return Err(format!(
                     "KWin made no virtual output within {} s",
                     MAKE_WAIT.as_secs()
                 ));
+            };
+            let Some(guard) = queue.prepare_read() else {
+                // Events are already buffered in the queue; dispatch them now.
+                continue;
+            };
+            let mut pfd = libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ms = left.as_millis().min(i32::MAX as u128).max(1) as libc::c_int;
+            // SAFETY: one valid pollfd, for the length given.
+            let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+            if ready > 0 {
+                match guard.read() {
+                    Ok(_) => {}
+                    Err(wayland_client::backend::WaylandError::Io(e))
+                        if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(format!("KWin: {e}")),
+                }
+            } else if ready == 0 {
+                drop(guard);
+                return Err(format!(
+                    "KWin made no virtual output within {} s",
+                    MAKE_WAIT.as_secs()
+                ));
+            } else {
+                drop(guard);
+                let err = std::io::Error::last_os_error();
+                if err.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(format!("KWin: {err}"));
+                }
             }
-            std::thread::sleep(Duration::from_millis(20));
         };
         if let Some(o) = state.ours() {
             tracing::info!(
@@ -176,11 +242,13 @@ impl VirtualOutput {
         }
         let shared = Arc::new(Mutex::new(state));
         let stop = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(EventFd::new()?);
         let thread = std::thread::Builder::new()
             .name("kwin".into())
             .spawn({
-                let (conn, shared, stop) = (conn.clone(), shared.clone(), stop.clone());
-                move || dispatch(conn, queue, shared, stop)
+                let (conn, shared, stop, wake) =
+                    (conn.clone(), shared.clone(), stop.clone(), wake.clone());
+                move || dispatch(conn, queue, shared, stop, wake)
             })
             .map_err(|e| e.to_string())?;
         Ok((
@@ -191,6 +259,7 @@ impl VirtualOutput {
                 shared,
                 logical,
                 stop,
+                wake,
                 thread: Some(thread),
             },
             node,
@@ -218,7 +287,8 @@ impl Drop for VirtualOutput {
     fn drop(&mut self) {
         self.stream.close();
         let _ = self.conn.flush();
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
+        self.wake.wake();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -305,8 +375,9 @@ fn dispatch(
     mut queue: EventQueue<State>,
     shared: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
+    wake: Arc<EventFd>,
 ) {
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Acquire) {
         let mut state = shared.lock();
         if queue.dispatch_pending(&mut state).is_err() {
             return;
@@ -316,19 +387,46 @@ fn dispatch(
         let Some(guard) = queue.prepare_read() else {
             continue;
         };
-        let mut fds = [libc::pollfd {
-            fd: guard.connection_fd().as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        }];
-        // SAFETY: one valid pollfd, for the length given.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 1, POLL_MS) };
+        if stop.load(Ordering::Acquire) {
+            drop(guard);
+            return;
+        }
+        let mut fds = [
+            libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two valid pollfds, for the length given.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
         if ready > 0 {
-            if guard.read().is_err() {
+            if fds[1].revents != 0 {
+                drop(guard);
                 return;
+            }
+            if fds[0].revents != 0 {
+                match guard.read() {
+                    Ok(_) => {}
+                    Err(wayland_client::backend::WaylandError::Io(e))
+                        if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(_) => return,
+                }
+            } else {
+                drop(guard);
             }
         } else {
             drop(guard);
+            if ready < 0
+                && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            {
+                return;
+            }
         }
     }
 }
@@ -700,6 +798,32 @@ mod tests {
         assert_eq!(
             line, "ls from Helio!",
             "what reached the window on the output"
+        );
+    }
+
+    #[test]
+    fn eventfd_wakes_blocked_poll_immediately() {
+        let wake = Arc::new(EventFd::new().expect("eventfd"));
+        let w = wake.clone();
+        let t0 = Instant::now();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            w.wake();
+        });
+        let mut pfd = libc::pollfd {
+            fd: wake.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, for the length given.
+        let ready = unsafe { libc::poll(&mut pfd, 1, 5_000) };
+        waker.join().unwrap();
+        assert_eq!(ready, 1);
+        assert_ne!(pfd.revents & libc::POLLIN, 0);
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "eventfd poll wake took {:?}",
+            t0.elapsed()
         );
     }
 }
