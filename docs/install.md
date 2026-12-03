@@ -177,7 +177,8 @@ menu bar. macOS asks for Screen Recording and Accessibility for **Helio
 Host**, the host inside Helio, the first time (see
 [Hosting on macOS](#hosting-on-macos)).
 
-`brew upgrade --cask helio` (or a plain `brew upgrade`) updates it, and so
+`brew upgrade --cask mihaicristianfarcas/helio/helio` (or a plain
+`brew upgrade`) updates it, and so
 does **Install and Restart** in Helio, which runs that command for you
 ([usage.md](usage.md#updates)). Either way hosting stays as it was: the
 host restarts on the new app (15 s after a `brew upgrade` you run

@@ -17,7 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::sh_quote;
-use crate::{APP, CASK};
+use crate::{APP, CASK, CASK_FULL_NAME};
 
 /// How this copy is updated.
 pub(crate) enum Method {
@@ -347,7 +347,10 @@ fn homebrew_upgrade(own: &Path, brew: &Path, stage: &Path, dir: &Path) -> Result
     );
     let path = stage.join("update.sh");
     std::fs::write(&path, script).map_err(|e| e.to_string())?;
-    tracing::info!(cask = CASK, "upgrading with Homebrew once the app has quit");
+    tracing::info!(
+        cask = CASK_FULL_NAME,
+        "upgrading with Homebrew once the app has quit"
+    );
     // Its own process group: nothing sent to the app's reaches it. A UI
     // demo's steps were for this copy, not the one it opens.
     Command::new("/bin/sh")
@@ -382,7 +385,7 @@ fn homebrew_script(pid: u32, own: &Path, brew: &Path, log: &Path, hosting: bool)
         "#!/bin/sh\n\
          # {APP}'s update by Homebrew (helio-update), once {APP} has quit.\n\
          while kill -0 {pid} 2>/dev/null; do sleep 0.2; done\n\
-         PATH={path}:/usr/bin:/bin:/usr/sbin:/sbin {brew} upgrade --cask {CASK} >>{log} 2>&1\n\
+         PATH={path}:/usr/bin:/bin:/usr/sbin:/sbin {brew} upgrade --cask {CASK_FULL_NAME} >>{log} 2>&1\n\
          {restart}\
          open -n {own}\n",
         path = sh_quote(&prefix_bin.to_string_lossy()),
@@ -445,7 +448,8 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(hosting.contains("kill -0 4242"));
-        assert!(hosting.contains("upgrade --cask helio >>'/Users/o'\\''brien/"));
+        assert!(hosting
+            .contains("upgrade --cask mihaicristianfarcas/helio/helio >>'/Users/o'\\''brien/"));
         // The host is restarted on the new app, after the upgrade and
         // before the app opens; nothing is turned on or off.
         let upgrade = hosting.find("upgrade --cask").unwrap();

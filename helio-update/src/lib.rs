@@ -37,8 +37,15 @@ pub use version::Version;
 /// `tools/package-windows.ps1`, `tools/linux/package`).
 pub const APP: &str = "Helio";
 
-/// The Homebrew cask that installs the app on a Mac (`tools/update-casks`).
+/// The Homebrew cask that installs the app on a Mac (`tools/update-casks`):
+/// its token, the folder Homebrew keeps it in (`Caskroom/helio`).
 pub const CASK: &str = "helio";
+
+/// [`CASK`] by its full name, this repository's tap and the cask, for a
+/// command to run: Homebrew's own casks have another app called `helio`
+/// (Helio Workstation), which the short name means wherever this one is not
+/// installed.
+pub const CASK_FULL_NAME: &str = "mihaicristianfarcas/helio/helio";
 
 /// Where the project lives (the workspace's `repository`).
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -528,6 +535,12 @@ mod tests {
     use super::*;
 
     const MINE: &str = "1111111111111111111111111111111111111111";
+
+    #[test]
+    fn the_casks_full_name_is_this_repositorys_tap_and_cask() {
+        let tap = REPOSITORY.trim_start_matches("https://github.com/");
+        assert_eq!(CASK_FULL_NAME, format!("{tap}/{CASK}"));
+    }
 
     fn build(commit: &'static str, release: bool) -> Build {
         Build {

@@ -269,7 +269,7 @@ pub fn sheet_body(
                 && matches!(u, Update::Release { .. })
                 && helio_update::installed_by_homebrew()
         })
-        .map(|_| format!("brew upgrade --cask {}", helio_update::CASK));
+        .map(|_| format!("brew upgrade --cask {}", helio_update::CASK_FULL_NAME));
     let mut actions = div().pt(px(8.0)).flex().justify_end().gap(px(8.0));
     match &update {
         Some(update) if installs => {
@@ -352,12 +352,11 @@ pub fn sheet_body(
                     .border_1()
                     .border_color(t.control_stroke)
                     .child(
+                        // Wrapped at its spaces, never cut: the cask's full
+                        // name does not fit beside the command on one line.
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
                             .font_family(crate::mono_font())
                             .text_size(px(Type::SMALL))
                             .child(command),

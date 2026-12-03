@@ -334,7 +334,7 @@ How each system installs it:
 | | The app | The host, while hosting is on |
 |---|---|---|
 | macOS | The app is replaced where it is (Applications), the host inside it too | Restarts at once, on the new app's helper |
-| macOS, installed with Homebrew | `brew upgrade --cask helio`, run for you | Restarts at once, on the new app's helper |
+| macOS, installed with Homebrew | `brew upgrade --cask mihaicristianfarcas/helio/helio`, run for you | Restarts at once, on the new app's helper |
 | Windows | The release's installer runs again over Helio, silently and for you only (no administrator), then Helio opens again; Settings > Apps shows the new version | Windows asks for an administrator's permission when the update starts; the new engine then replaces the host's copy in `C:\Program Files\Helio Host`, and HelioHost restarts on it. Declined, nothing is installed. A PC that does not host is never asked |
 | Linux | The new release's `install.sh` (into `~/.local/bin`) | The host's user service restarts on the new engine |
 
