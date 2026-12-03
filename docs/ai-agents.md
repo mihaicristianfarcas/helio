@@ -202,17 +202,24 @@ Helio mcp uninstall opencode
 | Codex | `codex` | `~/.codex/config.toml` (or `$CODEX_HOME`) |
 | OpenCode | `opencode` | `~/.config/opencode/opencode.json`, with a 60 s timeout |
 | Gemini CLI | `gemini` | `~/.gemini/settings.json` |
+| Antigravity CLI | `antigravity` (or `agy`) | `~/.gemini/config/mcp_config.json` |
+| Qwen Code | `qwen` | `~/.qwen/settings.json` (or `$QWEN_HOME`) |
 | Cursor | `cursor` | `~/.cursor/mcp.json` |
 | GitHub Copilot CLI | `copilot` | `~/.copilot/mcp-config.json` |
 | Factory Droid | `droid` | `~/.factory/mcp.json` |
 | Amp | `amp` | `~/.config/amp/settings.json` (`amp.mcpServers`) |
 | Kiro | `kiro` | `~/.kiro/settings/mcp.json` |
+| Crush | `crush` | `~/.config/crush/crush.json` (or `$CRUSH_GLOBAL_CONFIG`) |
+| Cline CLI | `cline` | `~/.cline/data/settings/cline_mcp_settings.json` (or where `$CLINE_MCP_SETTINGS_PATH`, `$CLINE_DATA_DIR` or `$CLINE_DIR` say) |
+| Kilo Code | `kilo` | the first of `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` and `config.json` in `~/.config/kilo` (or `$KILO_CONFIG_DIR`), else a new `kilo.json`; with a 60 s timeout |
 | Claude Desktop | `claude-desktop` | `claude_desktop_config.json` in its settings folder |
 | Diri | `diri` | each of Diri's agent accounts with a settings folder of its own; the others use Claude Code's and Codex's |
 
 The entry is called `helio`. The rest of each file stays as it was (its
 keys in their order, Codex's comments). A file with comments in its JSON
-(OpenCode's `opencode.jsonc`) is not rewritten: add the entry there by hand.
+(OpenCode's `opencode.jsonc`, Kilo Code's `kilo.jsonc`) is not rewritten:
+add the entry there by hand. `~/.config` is where `XDG_CONFIG_HOME` says,
+on every system.
 An agent reads its servers when a session starts, so start a new one. By
 hand, in any agent:
 
@@ -494,10 +501,13 @@ Not verified yet:
   unit-tested).
 - The real Anthropic and OpenAI APIs (checked against the mock only), and
   paid OpenRouter models.
-- Claude Desktop, Cursor, Gemini CLI, Copilot CLI, Droid, Amp and Kiro as
-  MCP clients: their entries follow each one's documented format, and
-  `Helio mcp install` was run only against Claude Code, Codex and OpenCode
-  (Claude Code and Codex list the entry, and Claude Code connects to it).
+- Claude Desktop, Cursor, Gemini CLI, Qwen Code, Copilot CLI, Droid, Amp,
+  Kiro, Crush, Cline CLI and Kilo Code as MCP clients: their entries follow
+  each one's documented format (Qwen Code's, Crush's, Cline CLI's and Kilo
+  Code's, as their published source reads them), and `Helio mcp install`
+  was run only against Claude Code, Codex, OpenCode and Antigravity CLI
+  (Claude Code, Codex and Antigravity CLI list the entry, and Claude Code
+  and Antigravity CLI connect to it).
 - Sessions with Claude Code (`--session-id`, then `--resume`) and with an
   API key's model: built, not run.
 - The screen checks against Cloudflare's API: the requests and answers are

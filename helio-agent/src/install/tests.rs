@@ -168,6 +168,119 @@ fn each_agent_gets_the_shape_it_reads() {
 }
 
 #[test]
+fn the_newer_agents_get_their_files_and_shapes() {
+    let (_d, places) = computer();
+    // Crush is found by the data folder it makes on its first start.
+    let crush_data = if cfg!(windows) {
+        "AppData/Local/crush"
+    } else {
+        ".local/share/crush"
+    };
+    for dir in [
+        ".gemini/antigravity-cli",
+        ".qwen",
+        crush_data,
+        ".cline",
+        ".config/kilo",
+    ] {
+        std::fs::create_dir_all(places.home.join(dir)).unwrap();
+    }
+    for app in [
+        App::Antigravity,
+        App::Qwen,
+        App::Crush,
+        App::Cline,
+        App::Kilo,
+    ] {
+        assert_eq!(state(app, &places, &helio()), State::Absent, "{app:?}");
+        add(app, &places, &helio()).unwrap();
+        assert_eq!(
+            state(app, &places, &helio()),
+            State::Added { current: true },
+            "{app:?}"
+        );
+    }
+    let plain = json!({"command": "/Applications/Helio.app/Contents/MacOS/Helio", "args": ["mcp"]});
+    let agy = read(&places.home.join(".gemini/config/mcp_config.json"));
+    assert_eq!(agy["mcpServers"]["helio"], plain);
+    let qwen = read(&places.home.join(".qwen/settings.json"));
+    assert_eq!(qwen["mcpServers"]["helio"], plain);
+    // Crush's settings folder is made, beside the data folder it had.
+    let crush = read(&places.home.join(".config/crush/crush.json"));
+    assert_eq!(crush["mcp"]["helio"]["type"], "stdio");
+    let cline = read(
+        &places
+            .home
+            .join(".cline/data/settings/cline_mcp_settings.json"),
+    );
+    assert_eq!(cline["mcpServers"]["helio"]["type"], "stdio");
+    let kilo = read(&places.home.join(".config/kilo/kilo.json"));
+    assert_eq!(kilo["mcp"]["helio"]["timeout"], 60000);
+    for app in [
+        App::Antigravity,
+        App::Qwen,
+        App::Crush,
+        App::Cline,
+        App::Kilo,
+    ] {
+        remove(app, &places).unwrap();
+        assert_eq!(state(app, &places, &helio()), State::Absent, "{app:?}");
+    }
+}
+
+#[test]
+fn gemini_cli_alone_is_not_antigravity() {
+    let (_d, places) = computer();
+    std::fs::create_dir_all(places.home.join(".gemini")).unwrap();
+    assert_eq!(state(App::Gemini, &places, &helio()), State::Absent);
+    assert_eq!(state(App::Antigravity, &places, &helio()), State::Missing);
+}
+
+#[test]
+fn kilo_code_gets_the_file_it_writes_itself() {
+    let (_d, places) = computer();
+    let dir = places.home.join(".config/kilo");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Kept from OpenCode: Kilo Code reads and writes it while no kilo.json
+    // or kilo.jsonc is there.
+    std::fs::write(dir.join("opencode.json"), r#"{"theme": "dark"}"#).unwrap();
+    add(App::Kilo, &places, &helio()).unwrap();
+    let doc = read(&dir.join("opencode.json"));
+    assert_eq!(doc["theme"], "dark");
+    assert!(doc["mcp"]["helio"].is_object());
+    assert!(!dir.join("kilo.json").exists());
+}
+
+#[test]
+fn the_newer_agents_follow_their_variables() {
+    let (d, mut places) = computer();
+    let elsewhere = d.path().join("elsewhere");
+    let set = |places: &mut Places, key: &str, dir: &str| {
+        places
+            .env
+            .insert(key.into(), elsewhere.join(dir).display().to_string());
+    };
+    set(&mut places, "QWEN_HOME", "qwen");
+    set(&mut places, "CRUSH_GLOBAL_CONFIG", "crush");
+    set(&mut places, "CLINE_MCP_SETTINGS_PATH", "cline/mcp.json");
+    set(&mut places, "KILO_CONFIG_DIR", "kilo");
+    for dir in ["qwen", "crush", "cline", "kilo"] {
+        std::fs::create_dir_all(elsewhere.join(dir)).unwrap();
+    }
+    for app in [App::Qwen, App::Crush, App::Cline, App::Kilo] {
+        add(app, &places, &helio()).unwrap();
+    }
+    assert!(read(&elsewhere.join("qwen/settings.json"))["mcpServers"]["helio"].is_object());
+    assert!(read(&elsewhere.join("crush/crush.json"))["mcp"]["helio"].is_object());
+    assert!(read(&elsewhere.join("cline/mcp.json"))["mcpServers"]["helio"].is_object());
+    assert!(read(&elsewhere.join("kilo/kilo.json"))["mcp"]["helio"].is_object());
+    // Nothing in the home folder's defaults.
+    assert!(std::fs::read_dir(&places.home)
+        .unwrap()
+        .all(|e| e.unwrap().file_name() == "elsewhere"));
+}
+
+#[test]
 fn a_file_with_comments_is_not_rewritten() {
     let (_d, places) = computer();
     let dir = places.home.join(".config/opencode");
@@ -272,5 +385,14 @@ fn apps_are_named_as_people_type_them() {
     assert_eq!(App::parse("claude"), Some(App::ClaudeCode));
     assert_eq!(App::parse("Claude Code"), Some(App::ClaudeCode));
     assert_eq!(App::parse("opencode"), Some(App::OpenCode));
+    assert_eq!(App::parse("agy"), Some(App::Antigravity));
+    assert_eq!(App::parse("Antigravity CLI"), Some(App::Antigravity));
+    assert_eq!(App::parse("kilocode"), Some(App::Kilo));
+    assert_eq!(App::parse("qwen"), Some(App::Qwen));
     assert_eq!(App::parse("vim"), None);
+    // Every agent by its own id and name.
+    for app in App::ALL {
+        assert_eq!(App::parse(app.id()), Some(app));
+        assert_eq!(App::parse(app.name()), Some(app));
+    }
 }
