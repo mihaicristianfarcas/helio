@@ -3,12 +3,10 @@
 //! slot for slot. The Guide button comes from XInputGetStateEx (ordinal 100),
 //! which XInputGetState hides; the host's rumble goes to XInputSetState.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use helio_proto::control::Control;
 use helio_proto::gamepad::{GamepadState, MAX_PADS};
 use windows::core::w;
@@ -17,7 +15,7 @@ use windows::Win32::UI::Input::XboxController::{
     XInputGetState, XInputSetState, XINPUT_STATE, XINPUT_VIBRATION,
 };
 
-use crate::pad::{PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
+use crate::pad::{wait_or_rumble, PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
 
 const POLL: Duration = Duration::from_millis(4);
 /// With no controller connected: look for one this often (asking XInput
@@ -44,7 +42,7 @@ fn get_state_ex() -> Option<GetStateEx> {
 }
 
 pub struct Gamepads {
-    stop: Arc<AtomicBool>,
+    stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -56,21 +54,21 @@ impl Gamepads {
         rumble: Receiver<Rumble>,
         mouse: Option<PadMouse>,
     ) -> Gamepads {
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name("helio-gamepads".into())
-                .spawn(move || poll_loop(&stop, &send, &rumble, mouse.as_ref()))
-                .ok()
-        };
-        Gamepads { stop, thread }
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded(1);
+        let thread = std::thread::Builder::new()
+            .name("helio-gamepads".into())
+            .spawn(move || poll_loop(&stop_rx, &send, &rumble, mouse.as_ref()))
+            .ok();
+        Gamepads {
+            stop: Some(stop_tx),
+            thread,
+        }
     }
 }
 
 impl Drop for Gamepads {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        drop(self.stop.take());
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -120,7 +118,7 @@ fn set_rumble(index: u8, low: u16, high: u16) {
 }
 
 fn poll_loop(
-    stop: &AtomicBool,
+    stop: &Receiver<()>,
     send: &dyn Fn(Control),
     rumble: &Receiver<Rumble>,
     mouse: Option<&PadMouse>,
@@ -133,7 +131,7 @@ fn poll_loop(
     let mut seq = [0u16; MAX_PADS];
     let mut last_poll = Instant::now();
     let mut last_scan = Instant::now() - IDLE_POLL;
-    while !stop.load(Ordering::Relaxed) {
+    loop {
         let now = Instant::now();
         let dt = now.duration_since(last_poll).as_secs_f64().min(0.05);
         last_poll = now;
@@ -172,15 +170,6 @@ fn poll_loop(
                 }
             }
         }
-        // The host's rumble.
-        while let Ok((index, low, high)) = rumble.try_recv() {
-            tracing::debug!(index, low, high, "host rumble");
-            let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
-                continue;
-            };
-            set_rumble(index, low, high);
-            slot.rumble_at = (low != 0 || high != 0).then_some(now);
-        }
         for (i, slot) in slots.iter_mut().enumerate() {
             if let Some(s) = slot {
                 if s.rumble_at
@@ -191,11 +180,21 @@ fn poll_loop(
                 }
             }
         }
-        std::thread::sleep(if slots.iter().all(Option::is_none) {
+        let wait = if slots.iter().all(Option::is_none) {
             IDLE_POLL
         } else {
             POLL
-        });
+        };
+        if !wait_or_rumble(wait, stop, rumble, |(index, low, high)| {
+            tracing::debug!(index, low, high, "host rumble");
+            let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
+                return;
+            };
+            set_rumble(index, low, high);
+            slot.rumble_at = (low != 0 || high != 0).then_some(Instant::now());
+        }) {
+            break;
+        }
     }
     // Leave nothing held on the host, and no motor running here.
     for (i, slot) in slots.iter().enumerate() {

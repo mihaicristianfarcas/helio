@@ -17,6 +17,7 @@ helio-nat = { path = "../helio-nat" }
 helio-audio = { path = "../helio-audio" }
 helio-clipboard = { path = "../helio-clipboard" }
 crossbeam-channel = "0.5"
+mio = { version = "1", features = ["os-poll", "net"] }
 parking_lot = "0.12"
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }

@@ -246,8 +246,9 @@ struct Ctx {
     candidates: Mutex<(Vec<SocketAddr>, Vec<SocketAddr>)>,
     /// STUN on the stream's socket (answers arrive in the net loop).
     stun: Arc<helio_nat::stun::Stun>,
-    /// Set when the stream stops, for helpers that outlive a loop iteration.
-    stopped: Arc<AtomicBool>,
+    /// Signalled when the stream stops or the tunnel finishes handshaking,
+    /// waking `wan::connect` immediately.
+    wan_done: Arc<crate::wan::ConnectSignal>,
     /// How long the handshake may take: longer when punching across NATs.
     handshake_limit: Duration,
     data_dir: Option<std::path::PathBuf>,
@@ -373,7 +374,7 @@ impl Stream {
             rtt_floor_us: AtomicU64::new(u64::MAX),
             candidates: Mutex::new((host.local, host.remote)),
             stun: Arc::new(helio_nat::stun::Stun::new()),
-            stopped: Arc::new(AtomicBool::new(false)),
+            wan_done: Arc::new(crate::wan::ConnectSignal::default()),
             handshake_limit: if host.wan.is_some() {
                 Duration::from_secs(45)
             } else {
@@ -386,17 +387,17 @@ impl Stream {
             _tunnel_lock: tunnel_lock,
         });
         if let Some(wan) = host.wan.clone() {
-            let (endpoint, peer, stun, stop) = (
+            let (endpoint, peer, stun, signal) = (
                 ctx.endpoint.clone(),
                 ctx.peer.clone(),
                 ctx.stun.clone(),
-                ctx.stopped.clone(),
+                ctx.wan_done.clone(),
             );
             let candidates = Candidates(ctx.clone());
             std::thread::Builder::new()
                 .name("helio-wan".into())
                 .spawn(move || {
-                    crate::wan::connect(wan, endpoint, peer, stun, stop, move |a| {
+                    crate::wan::connect(wan, endpoint, peer, stun, signal, move |a| {
                         candidates.add_remote(a)
                     })
                 })
@@ -451,7 +452,8 @@ impl Stream {
     /// End the session: tell the host (so it restores its displays now rather
     /// than after the silence timeout) and stop every thread.
     pub fn stop(&mut self) {
-        self.ctx.stopped.store(true, Ordering::Relaxed);
+        self.ctx.wan_done.notify();
+        self.ctx.stun.wake();
         if !self.ctx.stop.swap(true, Ordering::Relaxed) {
             for _ in 0..3 {
                 send_control(&self.ctx, Control::SessionEnd(EndReason::Quit));

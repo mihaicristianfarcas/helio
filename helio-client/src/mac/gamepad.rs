@@ -8,12 +8,10 @@
 //! through CoreHaptics the way SDL (and so Moonlight) does it: the heavy motor
 //! on the left handle, the light one on the right.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use helio_proto::control::Control;
 use helio_proto::gamepad::{button, GamepadState, MAX_PADS};
 use objc2::rc::Retained;
@@ -32,7 +30,7 @@ use objc2_game_controller::{
     GCSystemGestureState,
 };
 
-use crate::pad::{PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
+use crate::pad::{wait_or_rumble, PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
 
 const POLL: Duration = Duration::from_millis(4);
 /// With no controller connected: look for one this often (a 4 ms poll
@@ -194,7 +192,7 @@ impl Haptics {
 pub type RumbleSender = crossbeam_channel::Sender<Rumble>;
 
 pub struct Gamepads {
-    stop: Arc<AtomicBool>,
+    stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -212,24 +210,24 @@ impl Gamepads {
         rumble: Receiver<Rumble>,
         mouse: Option<PadMouse>,
     ) -> Gamepads {
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name("helio-gamepads".into())
-                .spawn(move || {
-                    let home = super::hid::HomeButtons::start();
-                    poll_loop(&stop, &send, &rumble, mouse.as_ref(), &home)
-                })
-                .ok()
-        };
-        Gamepads { stop, thread }
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded(1);
+        let thread = std::thread::Builder::new()
+            .name("helio-gamepads".into())
+            .spawn(move || {
+                let home = super::hid::HomeButtons::start();
+                poll_loop(&stop_rx, &send, &rumble, mouse.as_ref(), &home)
+            })
+            .ok();
+        Gamepads {
+            stop: Some(stop_tx),
+            thread,
+        }
     }
 }
 
 impl Drop for Gamepads {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        drop(self.stop.take());
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -314,7 +312,7 @@ fn claim_system_buttons() {
 }
 
 fn poll_loop(
-    stop: &AtomicBool,
+    stop: &Receiver<()>,
     send: &dyn Fn(Control),
     rumble: &Receiver<Rumble>,
     mouse: Option<&PadMouse>,
@@ -323,7 +321,7 @@ fn poll_loop(
     let mut slots: [Option<Slot>; MAX_PADS] = Default::default();
     let mut seq = [0u16; MAX_PADS];
     let mut last_poll = Instant::now();
-    while !stop.load(Ordering::Relaxed) {
+    loop {
         // A pool per poll: GameController hands back autoreleased objects
         // (the controller list, each element read), and a thread without one
         // keeps them all until it exits -- measured as ~0.5 MB a minute.
@@ -393,23 +391,6 @@ fn poll_loop(
                     send(Control::Gamepad(msg));
                 }
             }
-            // The host's rumble.
-            while let Ok((index, low, high)) = rumble.try_recv() {
-                tracing::debug!(index, low, high, "host rumble");
-                let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
-                    continue;
-                };
-                let Some(c) = controllers
-                    .iter()
-                    .find(|c| Retained::as_ptr(c) as usize == slot.controller)
-                else {
-                    continue;
-                };
-                slot.haptics
-                    .get_or_insert_with(|| Haptics::new(c))
-                    .set(low, high);
-                slot.rumble_at = (low != 0 || high != 0).then_some(now);
-            }
             for slot in slots.iter_mut().flatten() {
                 if slot
                     .rumble_at
@@ -422,11 +403,36 @@ fn poll_loop(
                 }
             }
         });
-        std::thread::sleep(if slots.iter().all(Option::is_none) {
+        let wait = if slots.iter().all(Option::is_none) {
             IDLE_POLL
         } else {
             POLL
-        });
+        };
+        if !wait_or_rumble(wait, stop, rumble, |(index, low, high)| {
+            tracing::debug!(index, low, high, "host rumble");
+            let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
+                return;
+            };
+            objc2::rc::autoreleasepool(|_| {
+                if slot.haptics.is_none() {
+                    let controllers: Vec<Retained<GCController>> =
+                        unsafe { GCController::controllers() }.to_vec();
+                    let Some(c) = controllers
+                        .iter()
+                        .find(|c| Retained::as_ptr(c) as usize == slot.controller)
+                    else {
+                        return;
+                    };
+                    slot.haptics = Some(Haptics::new(c));
+                }
+                if let Some(h) = &mut slot.haptics {
+                    h.set(low, high);
+                }
+                slot.rumble_at = (low != 0 || high != 0).then_some(Instant::now());
+            });
+        }) {
+            break;
+        }
     }
     // Leave nothing held on the host.
     for (i, slot) in slots.iter().enumerate() {

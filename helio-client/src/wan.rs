@@ -14,7 +14,6 @@
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -22,8 +21,40 @@ use helio_nat::keys::Sequence;
 use helio_nat::rendezvous::{public_endpoints, Kind, Record, Rendezvous, Secret};
 use helio_nat::stun::Stun;
 use helio_transport::{Endpoint, Peer};
+use parking_lot::{Condvar, Mutex as ParkingMutex};
 
 use crate::store::Hosts;
+
+/// Wakes [`connect`] immediately when the stream stops or its tunnel finishes
+/// handshaking, instead of polling `stop` and `peer.is_established()`.
+#[derive(Default)]
+pub struct ConnectSignal {
+    done: ParkingMutex<bool>,
+    cond: Condvar,
+}
+
+impl ConnectSignal {
+    pub fn notify(&self) {
+        *self.done.lock() = true;
+        self.cond.notify_all();
+    }
+
+    pub fn is_done(&self) -> bool {
+        *self.done.lock()
+    }
+
+    /// Park until [`ConnectSignal::notify`] is called or `deadline` passes.
+    /// Returns true if signalled.
+    pub fn wait_until(&self, deadline: Instant) -> bool {
+        let mut done = self.done.lock();
+        while !*done {
+            if self.cond.wait_until(&mut done, deadline).timed_out() {
+                return *done;
+            }
+        }
+        true
+    }
+}
 
 /// What a client needs to find one host.
 #[derive(Clone)]
@@ -111,44 +142,55 @@ pub fn warm_up() {
     });
 }
 
-fn wait_ready(rv: &Rendezvous, stop: &AtomicBool, limit: Duration) -> bool {
-    let t = Instant::now();
+fn wait_ready(rv: &Rendezvous, signal: &ConnectSignal, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
     while !rv.is_ready() {
-        if stop.load(Ordering::Relaxed) || t.elapsed() > limit {
+        if signal.is_done() {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        // `mainline` has no synchronous bootstrap callback; poll at 50 ms while
+        // still waking immediately on `signal.notify()`.
+        if signal.wait_until((now + Duration::from_millis(50)).min(deadline)) {
+            return false;
+        }
     }
     true
 }
 
-/// Run alongside a stream's handshake until the tunnel is up (or `stop`).
+/// Run alongside a stream's handshake until the tunnel is up (or `signal`).
 /// `add_remote` feeds the host's public addresses into the handshake race.
 pub fn connect(
     wan: Wan,
     endpoint: Arc<Endpoint>,
     peer: Arc<Peer>,
     stun: Arc<Stun>,
-    stop: Arc<AtomicBool>,
+    signal: Arc<ConnectSignal>,
     add_remote: impl Fn(SocketAddr) + Send + 'static,
 ) {
+    const INTENT_EVERY: Duration = Duration::from_secs(20);
+    const STUN_RETRY: Duration = Duration::from_secs(5);
     let started = Instant::now();
-    let done = || stop.load(Ordering::Relaxed) || peer.is_established();
+    let end = started + Duration::from_secs(60);
+    let done = || signal.is_done() || peer.is_established();
 
     stun.resolve_servers();
     stun.probe(|d, to| {
         let _ = endpoint.send_raw(d, to);
     });
     let Some(rv) = shared() else { return };
-    if !wait_ready(&rv, &stop, Duration::from_secs(15)) || done() {
+    if !wait_ready(&rv, &signal, Duration::from_secs(15)) || done() {
         return;
     }
 
     // Where the host says it is now (the cached address is already racing).
     let lookup = {
-        let (rv, wan, stop) = (rv.clone(), wan.clone(), stop.clone());
+        let (rv, wan, signal) = (rv.clone(), wan.clone(), signal.clone());
         std::thread::spawn(move || {
-            if stop.load(Ordering::Relaxed) {
+            if signal.is_done() {
                 return;
             }
             match wan.refresh_host(&rv) {
@@ -166,13 +208,12 @@ pub fn connect(
     };
 
     // Our intent: re-published while the handshake has not landed.
-    const STUN_RETRY: Duration = Duration::from_secs(5);
     let port = endpoint.local_port();
     let seq = sequence(&wan.dir);
     let mut last_publish: Option<Instant> = None;
     let mut last_stun_retry: Option<Instant> = None;
-    while !done() && started.elapsed() < Duration::from_secs(60) {
-        if last_publish.is_none_or(|t| t.elapsed() >= Duration::from_secs(20)) {
+    while !done() && Instant::now() < end {
+        if last_publish.is_none_or(|t| t.elapsed() >= INTENT_EVERY) {
             let mut endpoints = stun.public();
             if endpoints.is_empty() && last_stun_retry.is_none_or(|t| t.elapsed() >= STUN_RETRY) {
                 last_stun_retry = Some(Instant::now());
@@ -182,7 +223,7 @@ pub fn connect(
                 stun.probe(|d, to| {
                     let _ = endpoint.send_raw(d, to);
                 });
-                std::thread::sleep(Duration::from_millis(500));
+                stun.wait_for_answers_or(2, Duration::from_millis(500), &done);
                 endpoints = stun.public();
             }
             endpoints.extend(helio_nat::keys::global_ipv6(port));
@@ -196,7 +237,23 @@ pub fn connect(
                 last_publish = Some(Instant::now());
             }
         }
-        std::thread::sleep(Duration::from_millis(200));
+        if done() {
+            break;
+        }
+        let next_publish = last_publish.map(|t| t + INTENT_EVERY);
+        let next_stun = if last_publish.is_none_or(|t| t.elapsed() >= INTENT_EVERY) {
+            last_stun_retry.map(|t| t + STUN_RETRY)
+        } else {
+            None
+        };
+        let next = [Some(end), next_publish, next_stun]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(end);
+        if signal.wait_until(next) {
+            break;
+        }
     }
     let _ = lookup.join();
 }
@@ -211,20 +268,51 @@ fn public_for_port(dir: &Path) -> Option<Vec<SocketAddr>> {
     let _lock = crate::store::TunnelLock::for_borrowing(dir)?;
     let port = crate::store::tunnel_port(dir);
     let socket = UdpSocket::bind(("0.0.0.0", port)).ok()?;
-    socket
-        .set_read_timeout(Some(Duration::from_millis(50)))
+    socket.set_nonblocking(true).ok()?;
+    let mut mio_sock = mio::net::UdpSocket::from_std(socket);
+    const SOCK_TOKEN: mio::Token = mio::Token(0);
+    const WAKE_TOKEN: mio::Token = mio::Token(1);
+    let mut poll = mio::Poll::new().ok()?;
+    poll.registry()
+        .register(&mut mio_sock, SOCK_TOKEN, mio::Interest::READABLE)
         .ok()?;
+    let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE_TOKEN).ok()?);
+    let _wake = crate::store::BorrowWake::register(waker);
     stun.probe(|d, to| {
-        let _ = socket.send_to(d, to);
+        let _ = mio_sock.send_to(d, to);
     });
     let mut buf = [0u8; 512];
+    let mut events = mio::Events::with_capacity(8);
     let deadline = Instant::now() + Duration::from_millis(1200);
-    while Instant::now() < deadline && stun.answers() < 2 {
+    loop {
         if crate::store::stream_waiting() {
             return None;
         }
-        if let Ok((n, from)) = socket.recv_from(&mut buf) {
-            stun.on_datagram(from, &buf[..n]);
+        loop {
+            match mio_sock.recv_from(&mut buf) {
+                Ok((n, from)) => {
+                    stun.on_datagram(from, &buf[..n]);
+                    if stun.answers() >= 2 {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+        }
+        if stun.answers() >= 2 {
+            break;
+        }
+        let Some(left) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            break;
+        };
+        match poll.poll(&mut events, Some(left)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
         }
     }
     let mut out = stun.public();
@@ -241,6 +329,7 @@ pub fn presence(dir: PathBuf) {
         .name("helio-presence".into())
         .spawn(move || {
             let seq = sequence(&dir);
+            let never = ConnectSignal::default();
             // By host: what this client last said, when, and under which
             // secret (paired again, it has a new one, and new slots).
             let mut published: HashMap<String, (Vec<SocketAddr>, Instant, [u8; 32])> =
@@ -252,12 +341,9 @@ pub fn presence(dir: PathBuf) {
                     std::thread::sleep(EVERY);
                     continue;
                 };
-                if !rv.is_ready() {
-                    let never = AtomicBool::new(false);
-                    if !wait_ready(&rv, &never, Duration::from_secs(30)) {
-                        std::thread::sleep(EVERY);
-                        continue;
-                    }
+                if !rv.is_ready() && !wait_ready(&rv, &never, Duration::from_secs(30)) {
+                    std::thread::sleep(EVERY);
+                    continue;
                 }
                 let hosts: Vec<Wan> = Hosts::load(&dir)
                     .list()
@@ -289,4 +375,34 @@ pub fn presence(dir: PathBuf) {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connect_signal_wakes_immediately_on_notify() {
+        let signal = Arc::new(ConnectSignal::default());
+        assert!(!signal.is_done());
+
+        let t0 = Instant::now();
+        let s = signal.clone();
+        let notifier = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            s.notify();
+        });
+        assert!(signal.wait_until(Instant::now() + Duration::from_secs(5)));
+        notifier.join().unwrap();
+        assert!(
+            t0.elapsed() < Duration::from_millis(500),
+            "signal wake took {:?}",
+            t0.elapsed()
+        );
+        assert!(signal.is_done());
+        // Already notified returns immediately even with a future deadline.
+        let t1 = Instant::now();
+        assert!(signal.wait_until(Instant::now() + Duration::from_secs(5)));
+        assert!(t1.elapsed() < Duration::from_millis(100));
+    }
 }

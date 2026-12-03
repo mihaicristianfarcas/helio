@@ -7,16 +7,31 @@
 //! reports on a thread of its own and says whether a Home button is down.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use parking_lot::{Condvar, Mutex};
 
 type IOHIDManagerRef = *mut c_void;
 type IOHIDValueRef = *mut c_void;
 type IOHIDElementRef = *mut c_void;
 type CFRunLoopRef = *mut c_void;
+type CFRunLoopObserverRef = *mut c_void;
+type CFRunLoopObserverCallBack = extern "C" fn(CFRunLoopObserverRef, usize, *mut c_void);
+
+const K_CF_RUN_LOOP_ENTRY: usize = 1 << 0;
+
+#[repr(C)]
+struct CFRunLoopObserverContext {
+    version: isize,
+    info: *mut c_void,
+    retain: Option<extern "C" fn(*const c_void) -> *const c_void>,
+    release: Option<extern "C" fn(*const c_void)>,
+    copy_description: Option<extern "C" fn(*const c_void) -> *const c_void>,
+}
 
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
@@ -45,6 +60,20 @@ extern "C" {
     fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     fn CFRunLoopRun();
     fn CFRunLoopStop(run_loop: CFRunLoopRef);
+    fn CFRunLoopObserverCreate(
+        allocator: *const c_void,
+        activities: usize,
+        repeats: u8,
+        order: isize,
+        callout: CFRunLoopObserverCallBack,
+        context: *mut CFRunLoopObserverContext,
+    ) -> CFRunLoopObserverRef;
+    fn CFRunLoopAddObserver(rl: CFRunLoopRef, observer: CFRunLoopObserverRef, mode: *const c_void);
+    fn CFRunLoopRemoveObserver(
+        rl: CFRunLoopRef,
+        observer: CFRunLoopObserverRef,
+        mode: *const c_void,
+    );
     fn CFRelease(cf: *const c_void);
     static kCFRunLoopDefaultMode: *const c_void;
 }
@@ -60,26 +89,38 @@ fn known(page: u32, usage: u32) -> bool {
         || (page == 0x02 && matches!(usage, 0xC4 | 0xC5))
 }
 
+#[derive(Default)]
+struct HidState {
+    /// `CFRunLoopRef` as `usize`, published once `CFRunLoopRun` has entered so
+    /// `CFRunLoopStop` can never race ahead of it.
+    run_loop: Option<usize>,
+    stop: bool,
+    done: bool,
+}
+
 pub struct HomeButtons {
     pressed: Arc<AtomicBool>,
-    run_loop: Arc<AtomicPtr<c_void>>,
+    state: Arc<(Mutex<HidState>, Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl HomeButtons {
     pub fn start() -> HomeButtons {
         let pressed = Arc::new(AtomicBool::new(false));
-        let run_loop = Arc::new(AtomicPtr::new(std::ptr::null_mut()));
+        let state = Arc::new((Mutex::new(HidState::default()), Condvar::new()));
         let thread = {
-            let (pressed, run_loop) = (pressed.clone(), run_loop.clone());
+            let (pressed, state) = (pressed.clone(), state.clone());
             std::thread::Builder::new()
                 .name("helio-hid".into())
-                .spawn(move || watch(pressed, run_loop))
+                .spawn(move || watch(pressed, state))
                 .ok()
         };
+        if thread.is_none() {
+            state.0.lock().done = true;
+        }
         HomeButtons {
             pressed,
-            run_loop,
+            state,
             thread,
         }
     }
@@ -92,22 +133,44 @@ impl HomeButtons {
 
 impl Drop for HomeButtons {
     fn drop(&mut self) {
-        // The watcher may not have its run loop yet: wait for it briefly.
-        for _ in 0..50 {
-            let rl = self.run_loop.load(Ordering::Acquire);
-            if !rl.is_null() {
-                unsafe { CFRunLoopStop(rl) };
-                break;
+        {
+            let mut s = self.state.0.lock();
+            s.stop = true;
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while s.run_loop.is_none() && !s.done {
+                if self.state.1.wait_until(&mut s, deadline).timed_out() {
+                    break;
+                }
             }
-            if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
-                break;
+            if let Some(rl) = s.run_loop.take() {
+                // SAFETY: `rl` was published inside `CFRunLoopRun` and the
+                // watcher thread cannot exit until it acquires `self.state.0`.
+                unsafe { CFRunLoopStop(rl as CFRunLoopRef) };
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
     }
+}
+
+extern "C" fn on_run_loop_entry(
+    _observer: CFRunLoopObserverRef,
+    _activity: usize,
+    info: *mut c_void,
+) {
+    // SAFETY: `info` is `Arc::as_ptr(&state)` from `watch`, kept alive for the
+    // entire duration of `CFRunLoopRun`.
+    let state = unsafe { &*(info as *const (Mutex<HidState>, Condvar)) };
+    let rl = unsafe { CFRunLoopGetCurrent() };
+    let mut s = state.0.lock();
+    if s.stop {
+        // SAFETY: `rl` is the currently running loop on this thread.
+        unsafe { CFRunLoopStop(rl) };
+    } else {
+        s.run_loop = Some(rl as usize);
+    }
+    state.1.notify_all();
 }
 
 extern "C" fn on_value(
@@ -133,10 +196,18 @@ extern "C" fn on_value(
     }
 }
 
-fn watch(pressed: Arc<AtomicBool>, run_loop: Arc<AtomicPtr<c_void>>) {
+fn mark_done(state: &(Mutex<HidState>, Condvar)) {
+    let mut s = state.0.lock();
+    s.run_loop = None;
+    s.done = true;
+    state.1.notify_all();
+}
+
+fn watch(pressed: Arc<AtomicBool>, state: Arc<(Mutex<HidState>, Condvar)>) {
     unsafe {
         let manager = IOHIDManagerCreate(std::ptr::null(), 0);
         if manager.is_null() {
+            mark_done(&state);
             return;
         }
         // Game pads: Generic Desktop, Game Pad.
@@ -166,11 +237,70 @@ fn watch(pressed: Arc<AtomicBool>, run_loop: Arc<AtomicPtr<c_void>>) {
                 "cannot read controllers' HID reports; the Home button stays with macOS"
             );
             CFRelease(manager);
+            mark_done(&state);
             return;
         }
-        run_loop.store(rl, Ordering::Release);
-        CFRunLoopRun();
+        if state.0.lock().stop {
+            IOHIDManagerClose(manager, 0);
+            CFRelease(manager);
+            mark_done(&state);
+            return;
+        }
+        let mut ctx = CFRunLoopObserverContext {
+            version: 0,
+            info: Arc::as_ptr(&state) as *mut c_void,
+            retain: None,
+            release: None,
+            copy_description: None,
+        };
+        let observer = CFRunLoopObserverCreate(
+            std::ptr::null(),
+            K_CF_RUN_LOOP_ENTRY,
+            0,
+            0,
+            on_run_loop_entry,
+            &mut ctx,
+        );
+        if !observer.is_null() {
+            CFRunLoopAddObserver(rl, observer, kCFRunLoopDefaultMode);
+            CFRunLoopRun();
+            CFRunLoopRemoveObserver(rl, observer, kCFRunLoopDefaultMode);
+            CFRelease(observer);
+        } else {
+            let mut s = state.0.lock();
+            if !s.stop {
+                s.run_loop = Some(rl as usize);
+                state.1.notify_all();
+                drop(s);
+                CFRunLoopRun();
+            }
+        }
         IOHIDManagerClose(manager, 0);
         CFRelease(manager);
+        mark_done(&state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_buttons_drop_completes_promptly() {
+        // Immediate drop (tests stopping before or during CFRunLoopRun entry)
+        // and drop after the run loop has settled.
+        for delay in [0u64, 0, 0, 30] {
+            let buttons = HomeButtons::start();
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            let started = Instant::now();
+            drop(buttons);
+            assert!(
+                started.elapsed() < Duration::from_millis(500),
+                "HomeButtons::drop took {:?} after {delay} ms",
+                started.elapsed()
+            );
+        }
     }
 }
