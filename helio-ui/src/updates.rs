@@ -6,10 +6,10 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui::{div, prelude::*, px, App, ClipboardItem, FontWeight, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, px, App, ClipboardItem, SharedString, Stateful, Window};
 use helio_update::{Build, Channel, Install, Status, Update};
 
-use crate::controls::{button, select, setting, spinner, Choice};
+use crate::controls::{button, select, setting, sheet_title, spinner, Choice};
 use crate::icon::{icon, IconName};
 use crate::theme::{Radius, Theme, Type};
 
@@ -165,15 +165,6 @@ fn said(app: &UpdateApp, status: &Status) -> Said {
             ),
         },
     }
-}
-
-/// A sheet's title, as Helio's and Helio Host's own sheets set theirs.
-fn sheet_title(text: impl Into<SharedString>, t: Theme) -> gpui::Div {
-    div()
-        .text_size(px(Type::HEADING))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t.primary)
-        .child(text.into())
 }
 
 /// "12.3 MB".

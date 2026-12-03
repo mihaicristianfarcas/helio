@@ -27,10 +27,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::Sender;
-use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString,
-    Window,
-};
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, ScrollHandle, SharedString, Window};
 use helio_ui::{button, sheet, FieldEvent, IconName, Ink, Metrics, TextField, Theme, Type};
 use serde_json::{json, Value};
 
@@ -436,12 +433,7 @@ impl HostPages {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(
-                div()
-                    .text_size(px(Type::HEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
+            .child(helio_ui::sheet_title(title, t))
             .child(
                 div()
                     .text_size(px(Type::BODY))

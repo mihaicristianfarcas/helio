@@ -77,8 +77,6 @@ impl Type {
     pub const TITLE: f32 = 15.0;
     /// A figure read at a glance (a session's frames, its bitrate).
     pub const FIGURE: f32 = 18.0;
-    /// A sheet's title.
-    pub const HEADING: f32 = 17.0;
     pub const DISPLAY: f32 = 22.0;
     /// The welcome's title, the one line setup opens on, and the lines
     /// under it.

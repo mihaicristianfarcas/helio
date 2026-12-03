@@ -5,11 +5,11 @@ use gpui::{
     anchored, deferred, div, prelude::*, px, AnyElement, App, ClickEvent, Context, FontWeight,
     Window,
 };
-use helio_ui::{button, field, spinner, IconName, Radius, Theme, Type};
+use helio_ui::{button, field, sheet_title, spinner, IconName, Radius, Theme, Type};
 
 use crate::model::{Item, PairState};
 
-use super::{device_word, sheet_buttons, sheet_text, sheet_title, HelioApp};
+use super::{device_word, sheet_buttons, sheet_text, HelioApp};
 
 /// The PIN, one rounded box per digit.
 pub(super) fn pin_digits(pin: &str, t: Theme) -> impl IntoElement {
