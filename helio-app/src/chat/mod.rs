@@ -176,6 +176,7 @@ pub fn provider_name(p: Provider) -> &'static str {
     match p {
         Provider::Codex => "Codex",
         Provider::ClaudeCode => "Claude Code",
+        Provider::Antigravity => "Antigravity CLI",
         Provider::Anthropic => "Anthropic API",
         Provider::Openai => "OpenAI API",
         Provider::Openrouter => "OpenRouter",

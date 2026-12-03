@@ -3,14 +3,17 @@
 //!
 //! - a **subscription**, through the maker's own agent: Claude Code (a
 //!   Claude plan) or Codex (a ChatGPT plan), started with Helio's MCP
-//!   server as its only tools ([`cli`]). Subscriptions are only ever used
-//!   through their makers' programs, as their terms want;
+//!   server as its only tools ([`cli`]), or Antigravity CLI (a Google
+//!   plan), with Helio's tools and the screenshots they return
+//!   ([`antigravity`]). Subscriptions are only ever used through their
+//!   makers' programs, as their terms want;
 //! - an **API key**: Anthropic's computer toolset ([`anthropic`]), OpenAI's
 //!   computer tool ([`openai`]), or any OpenAI-compatible endpoint with
 //!   function calling and images -- OpenRouter (hundreds of models), a local
 //!   Ollama or LM Studio ([`chat`]).
 
 pub mod anthropic;
+pub mod antigravity;
 pub mod chat;
 pub mod cli;
 pub mod openai;
@@ -30,6 +33,8 @@ pub enum Provider {
     Codex,
     /// Claude Code, signed in with a Claude plan (or a key of its own).
     ClaudeCode,
+    /// Antigravity CLI (`agy`), signed in with a Google account.
+    Antigravity,
     /// Anthropic's API with a key.
     Anthropic,
     /// OpenAI's Responses API with a key.
@@ -41,9 +46,10 @@ pub enum Provider {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 6] = [
+    pub const ALL: [Provider; 7] = [
         Provider::Codex,
         Provider::ClaudeCode,
+        Provider::Antigravity,
         Provider::Anthropic,
         Provider::Openai,
         Provider::Openrouter,
@@ -54,6 +60,7 @@ impl Provider {
         match self {
             Provider::Codex => "codex",
             Provider::ClaudeCode => "claude-code",
+            Provider::Antigravity => "antigravity",
             Provider::Anthropic => "anthropic",
             Provider::Openai => "openai",
             Provider::Openrouter => "openrouter",
@@ -69,6 +76,7 @@ impl Provider {
         match self {
             Provider::Codex => "Codex (ChatGPT plan)",
             Provider::ClaudeCode => "Claude Code (Claude plan)",
+            Provider::Antigravity => "Antigravity CLI (Google plan)",
             Provider::Anthropic => "Anthropic API key",
             Provider::Openai => "OpenAI API key",
             Provider::Openrouter => "OpenRouter API key",
@@ -78,7 +86,10 @@ impl Provider {
 
     /// Uses the user's subscription through the maker's own program.
     pub fn is_subscription(self) -> bool {
-        matches!(self, Provider::Codex | Provider::ClaudeCode)
+        matches!(
+            self,
+            Provider::Codex | Provider::ClaudeCode | Provider::Antigravity
+        )
     }
 
     /// Models to offer (the first is the default); any other may be typed.
@@ -87,6 +98,14 @@ impl Provider {
             // The CLI's own default when empty.
             Provider::Codex => &["", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol"],
             Provider::ClaudeCode => &["", "sonnet", "opus", "fable"],
+            // Family names: agy picks the effort (`--effort`).
+            Provider::Antigravity => &[
+                "",
+                "gemini-4-neon",
+                "gemini-4-carbon",
+                "gemini-4-hydrogen",
+                "claude-sonnet-5-5",
+            ],
             Provider::Anthropic => &[
                 "claude-opus-5",
                 "claude-opus-5-5",
@@ -170,9 +189,11 @@ pub struct AgentSettings {
     pub effort: String,
     /// The OpenAI-compatible endpoint (custom), e.g. http://localhost:11434/v1.
     pub base_url: String,
-    /// The Codex and Claude Code programs, when not on PATH.
+    /// The Codex, Claude Code and Antigravity CLI programs, when not on
+    /// PATH.
     pub codex_path: String,
     pub claude_path: String,
+    pub antigravity_path: String,
     /// A run stops after this many actions, or minutes.
     pub max_actions: u32,
     pub max_minutes: u32,
@@ -199,6 +220,7 @@ impl Default for AgentSettings {
             base_url: String::new(),
             codex_path: String::new(),
             claude_path: String::new(),
+            antigravity_path: String::new(),
             max_actions: 60,
             max_minutes: 15,
             width: 1280,
@@ -633,6 +655,8 @@ pub fn availability(
             cli::codex_program(settings).map(|p| format!("{} ({})", p.path.display(), p.version))
         }
         Provider::ClaudeCode => cli::claude_program(settings).map(|p| p.display().to_string()),
+        Provider::Antigravity => antigravity::antigravity_program(settings)
+            .map(|p| format!("{} ({})", p.path.display(), p.version)),
         Provider::Custom if settings.base_url.trim().is_empty() => {
             Err("set the endpoint's URL".into())
         }

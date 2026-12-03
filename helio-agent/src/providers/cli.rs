@@ -9,6 +9,8 @@
 //!   tools (`--tools ""`), only Helio's (`--allowedTools mcp__helio`),
 //!   no other MCP server (`--strict-mcp-config`), no session kept.
 //!
+//! Antigravity CLI is in [`super::antigravity`], with the helpers here.
+//!
 //! The MCP server is this program again (`mcp`), writing what it does to an
 //! events file the run follows for the action log and its thumbnails.
 //! `HELIO_AGENT_MCP` replaces that command (tests run the server elsewhere,
@@ -32,7 +34,7 @@ pub struct Program {
     pub version: String,
 }
 
-fn version_of(path: &Path) -> Option<String> {
+pub(super) fn version_of(path: &Path) -> Option<String> {
     let out = Command::new(path)
         .arg("--version")
         .stdin(Stdio::null())
@@ -50,7 +52,7 @@ fn version_key(v: &str) -> Vec<u32> {
         .collect()
 }
 
-fn on_path(name: &str) -> Vec<PathBuf> {
+pub(super) fn on_path(name: &str) -> Vec<PathBuf> {
     std::env::var_os("PATH")
         .map(|p| {
             std::env::split_paths(&p)
@@ -61,7 +63,7 @@ fn on_path(name: &str) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-fn home() -> PathBuf {
+pub(super) fn home() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -161,7 +163,10 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// The MCP server's command line for this run.
-fn mcp_command(ctx: &RunContext, events: &Path) -> Result<(String, Vec<String>), String> {
+pub(super) fn mcp_command(
+    ctx: &RunContext,
+    events: &Path,
+) -> Result<(String, Vec<String>), String> {
     let map = std::env::var("HELIO_AGENT_PATH_MAP").ok().and_then(|m| {
         m.split_once('=')
             .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -293,7 +298,7 @@ impl EventTail {
 /// Run `child`, handing each stdout line to `on_line`, following the events
 /// file, and killing it if the run is stopped. Returns its exit status and
 /// the tail of its stderr.
-fn supervise(
+pub(super) fn supervise(
     mut child: Child,
     ctx: &RunContext,
     events: &Path,
@@ -380,7 +385,7 @@ fn codex_plan(item: &Value) -> Vec<crate::computer::PlanStep> {
 
 /// How long the model's program lets one of Helio's tools run: an action
 /// can wait for a person for `HOLD_WAIT`, then settles and looks.
-fn tool_timeout() -> Duration {
+pub(super) fn tool_timeout() -> Duration {
     crate::computer::HOLD_WAIT + Duration::from_secs(5 * 60)
 }
 
@@ -399,7 +404,7 @@ fn task_prompt(ctx: &RunContext) -> String {
 /// A conversation's message: the first with who the model is and what it
 /// has (unless the program is told that apart, `system_told`), later ones
 /// as they are, with a reminder to look before acting.
-fn turn_prompt(ctx: &RunContext, system_told: bool) -> String {
+pub(super) fn turn_prompt(ctx: &RunContext, system_told: bool) -> String {
     let resumed = ctx
         .session
         .as_ref()

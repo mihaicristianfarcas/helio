@@ -176,9 +176,10 @@ change them without a restart.
 | `helio-agent mcp status` | Each agent this computer has (Claude Code, Codex, OpenCode, ...), and whether the server is in its settings |
 | `helio-agent mcp install APP ... \| --all` | Add the server to those agents' settings (`claude-code`, `codex`, `opencode`, `gemini`, `antigravity`, `qwen`, `cursor`, `copilot`, `droid`, `amp`, `kiro`, `crush`, `cline`, `kilo`, `claude-desktop`, `diri`); `--all`: every one found here |
 | `helio-agent mcp uninstall APP ... \| --all` | Take it out again |
+| `helio-agent mcp agy-hook` | Not for you to run: Antigravity CLI's hook in a Helio run. It reads the tool call agy is about to make on stdin and prints agy's decision ([ai-agents.md](ai-agents.md#design-decisions-and-why)) |
 
 `run` and `converse` flags: `--host NAME` (the default: the only host the
-agent may use), `--provider codex|claude-code|anthropic|openai|openrouter|custom`,
+agent may use), `--provider codex|claude-code|antigravity|anthropic|openai|openrouter|custom`,
 `--model M`, `--effort E`, `--max-actions N`, `--max-minutes N` (run),
 `--base-url URL` (run), `--size WxH` (run), `--approvals off|risky|every`
 (which steps wait for your yes on the terminal; `--confirm` is `every`),

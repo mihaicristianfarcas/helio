@@ -68,6 +68,8 @@ pub enum Resume {
     Codex(String),
     /// `claude --resume SESSION` (the id is chosen before the first turn).
     Claude(String),
+    /// `agy --conversation ID` (the id is agy's, from the first turn).
+    Antigravity(String),
 }
 
 impl Run {
@@ -232,6 +234,7 @@ fn run(ctx: &RunContext) -> Result<String, String> {
     match ctx.settings.provider {
         Provider::Codex => providers::cli::run_codex(ctx),
         Provider::ClaudeCode => providers::cli::run_claude(ctx),
+        Provider::Antigravity => providers::antigravity::run(ctx),
         api => {
             // The model is ours to drive: connect here, and let every action
             // be seen as it happens.
@@ -290,6 +293,7 @@ fn run_turn(ctx: &RunContext, link: &SessionLink) -> Result<String, String> {
     match ctx.settings.provider {
         Provider::Codex => providers::cli::run_codex(ctx),
         Provider::ClaudeCode => providers::cli::run_claude(ctx),
+        Provider::Antigravity => providers::antigravity::run(ctx),
         api => {
             // The model is told the conversation so far, then the new words.
             let history = link.continuity.lock().history.clone();
