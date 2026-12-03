@@ -322,16 +322,6 @@ impl Session {
         }
     }
 
-    /// The window is gone (closed some way that did not end the stream):
-    /// not on screen, not in the Dock, and not because the app is hidden.
-    /// Main thread.
-    pub fn window_gone(&self) -> bool {
-        let w = self.window.current();
-        let hidden = MainThreadMarker::new()
-            .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isHidden());
-        !hidden && !w.isVisible() && !w.isMiniaturized()
-    }
-
     /// Stop streaming and close the window. Main thread.
     pub fn close(&mut self) {
         // Unplug the host's pads before the stream goes.
