@@ -17,7 +17,7 @@ use helio_proto::control::{agent_state, AgentNote, AgentState, Control};
 use helio_proto::input::{Button, InputEvent};
 
 use crate::frame::Rgb;
-use crate::headless::{HeadlessOptions, HeadlessSession};
+use crate::headless::{HeadlessOptions, HeadlessSession, SessionWaker};
 use crate::judge::{Judge, Personal, Showing};
 
 /// A screenshot, as PNG.
@@ -340,12 +340,43 @@ struct WaitsInner {
     waited_ms: AtomicU64,
     waiting: AtomicBool,
     on_change: parking_lot::Mutex<Option<StateObserver>>,
+    /// Active session wakers notified immediately on [`Waits::interrupt`].
+    wakers: parking_lot::Mutex<Vec<(u64, SessionWaker)>>,
+    next_waker: AtomicU64,
+}
+
+/// Unregisters a [`SessionWaker`] from [`Waits`] when the wait returns.
+struct WaitWakerGuard<'a> {
+    waits: &'a Waits,
+    id: u64,
+}
+
+impl Drop for WaitWakerGuard<'_> {
+    fn drop(&mut self) {
+        self.waits.0.wakers.lock().retain(|(id, _)| *id != self.id);
+    }
 }
 
 impl Waits {
     /// End any wait now (the turn was stopped, the session ends).
     pub fn interrupt(&self) {
         self.0.interrupt.fetch_add(1, Ordering::AcqRel);
+        let wakers: Vec<SessionWaker> = self
+            .0
+            .wakers
+            .lock()
+            .iter()
+            .map(|(_, w)| w.clone())
+            .collect();
+        for w in wakers {
+            w.wake();
+        }
+    }
+
+    fn register_waker(&self, waker: SessionWaker) -> WaitWakerGuard<'_> {
+        let id = self.0.next_waker.fetch_add(1, Ordering::Relaxed);
+        self.0.wakers.lock().push((id, waker));
+        WaitWakerGuard { waits: self, id }
     }
 
     fn generation(&self) -> u64 {
@@ -1245,43 +1276,61 @@ impl Computer {
             "the agent waits for the keyboard and mouse"
         );
         let started = Instant::now();
+        let deadline = started + self.config.hold_wait;
         let generation = self.waits.generation();
         self.waits.set_waiting(true);
         let first = state;
-        let outcome = loop {
-            let Some(s) = self.session.as_ref() else {
-                break Err("Not connected.".to_string());
-            };
-            if let Some(r) = s.ended() {
-                break Err(format!(
-                    "The session ended: {r} Call connect to start a new one."
-                ));
-            }
-            if self.waits.generation() != generation {
-                break Err(
-                    "The turn was stopped while the agent waited for the keyboard and mouse."
-                        .to_string(),
-                );
-            }
-            if self.config.owner_pid.is_some_and(|pid| !alive(pid)) {
-                break Err("Helio, which started this run, is gone. Stop here.".to_string());
-            }
-            match s.agent_state() {
-                Some(a) if !a.agent_may_act() => {
-                    if a.flags & agent_state::VIEW_ONLY != 0 {
-                        break Err(held_reason(a, &host));
+        // Poll the parent PID at most once a second while waiting; otherwise
+        // park on the session condvar until `hold_wait` expires or an event
+        // wakes us.
+        let poll_cap = self.config.owner_pid.map(|_| Duration::from_secs(1));
+        let outcome = match self.session.as_ref() {
+            None => Err("Not connected.".to_string()),
+            Some(s) => {
+                let _wake_guard = self.waits.register_waker(s.waker());
+                s.wait_seen(deadline, poll_cap, |agent, ended| {
+                    if let Some(r) = ended {
+                        return Some(Err(format!(
+                            "The session ended: {r} Call connect to start a new one."
+                        )));
                     }
-                    if started.elapsed() >= self.config.hold_wait {
-                        break Err(format!(
-                            "Gave up waiting on {host}: {} for {}. Stop here and report \
-                                where you are; the person can tell you to go on.",
-                            hold_cause(a).to_lowercase(),
-                            spoken(started.elapsed())
+                    if self.waits.generation() != generation {
+                        return Some(Err(
+                            "The turn was stopped while the agent waited for the keyboard and mouse."
+                                .to_string(),
                         ));
                     }
-                    std::thread::sleep(Duration::from_millis(250));
-                }
-                _ => break Ok(()),
+                    if self.config.owner_pid.is_some_and(|pid| !alive(pid)) {
+                        return Some(Err(
+                            "Helio, which started this run, is gone. Stop here.".to_string(),
+                        ));
+                    }
+                    match agent {
+                        Some(a) if !a.agent_may_act() => {
+                            if a.flags & agent_state::VIEW_ONLY != 0 {
+                                Some(Err(held_reason(a, &host)))
+                            } else if Instant::now() >= deadline {
+                                Some(Err(format!(
+                                    "Gave up waiting on {host}: {} for {}. Stop here and report \
+                                        where you are; the person can tell you to go on.",
+                                    hold_cause(a).to_lowercase(),
+                                    spoken(started.elapsed())
+                                )))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => Some(Ok(())),
+                    }
+                })
+                .unwrap_or_else(|| {
+                    Err(format!(
+                        "Gave up waiting on {host}: {} for {}. Stop here and report \
+                            where you are; the person can tell you to go on.",
+                        hold_cause(first).to_lowercase(),
+                        spoken(started.elapsed())
+                    ))
+                })
             }
         };
         self.waits.set_waiting(false);
@@ -1489,24 +1538,29 @@ impl Computer {
         let result = {
             let s = self.session.as_ref().ok_or("Not connected.")?;
             let deadline = started + max;
-            loop {
-                match s.agent_state() {
-                    Some(a) if a.agent_may_act() => {
-                        break Ok("The agent has the keyboard and mouse.".into())
+            let _wake_guard = self.waits.register_waker(s.waker());
+            let host_name = s.host_name.clone();
+            s.wait_seen(deadline, None, |agent, ended| match agent {
+                Some(a) if a.agent_may_act() => {
+                    Some(Ok("The agent has the keyboard and mouse.".into()))
+                }
+                None => Some(Ok("The agent has the keyboard and mouse.".into())),
+                Some(a) => {
+                    if let Some(r) = ended {
+                        Some(Err(format!("The session ended: {r}")))
+                    } else if self.waits.generation() != generation {
+                        Some(Err("The turn was stopped.".into()))
+                    } else if Instant::now() >= deadline {
+                        Some(Err(held_reason(a, &host_name)))
+                    } else {
+                        None
                     }
-                    None => break Ok("The agent has the keyboard and mouse.".into()),
-                    Some(a) if Instant::now() >= deadline => {
-                        break Err(held_reason(a, &s.host_name))
-                    }
-                    _ => std::thread::sleep(Duration::from_millis(250)),
                 }
-                if let Some(r) = s.ended() {
-                    break Err(format!("The session ended: {r}"));
-                }
-                if self.waits.generation() != generation {
-                    break Err("The turn was stopped.".into());
-                }
-            }
+            })
+            .unwrap_or_else(|| match s.agent_state() {
+                Some(a) if !a.agent_may_act() => Err(held_reason(a, &host_name)),
+                _ => Ok("The agent has the keyboard and mouse.".into()),
+            })
         };
         self.count_waited(started.elapsed());
         result
