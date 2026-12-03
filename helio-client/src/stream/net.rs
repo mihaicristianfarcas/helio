@@ -325,12 +325,16 @@ impl NetLoop {
                 break;
             }
         }
+        self.ctx.wan_done.notify();
+        self.ctx.stun.wake();
     }
 
     /// Tell the app how the session ended, and stop.
     fn end(&self, reason: String, error: bool) {
         (self.ctx.events)(Event::Ended { reason, error });
         self.ctx.stop.store(true, Ordering::Relaxed);
+        self.ctx.wan_done.notify();
+        self.ctx.stun.wake();
     }
 
     fn emit(&self, event: Event) {
@@ -699,6 +703,8 @@ impl NetLoop {
         last_initiate: Instant,
     ) -> ControlFlow<()> {
         if self.ctx.peer.is_established() {
+            self.ctx.wan_done.notify();
+            self.ctx.stun.wake();
             tracing::info!(
                 ms = since.elapsed().as_millis() as u64,
                 segmented = self.ctx.peer.segmented_sends(),

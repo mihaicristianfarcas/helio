@@ -36,6 +36,47 @@ pub fn rumble_channel() -> (
     crossbeam_channel::bounded(64)
 }
 
+/// Wait up to `wait` for either a stop signal (channel disconnected or sent)
+/// or rumble updates from the host. Delivers every rumble immediately via
+/// `on_rumble` without breaking the caller's polling cadence, and returns
+/// `false` once `stop` fires or `rumble` closes so teardown never stalls on
+/// `IDLE_POLL`.
+pub fn wait_or_rumble(
+    wait: Duration,
+    stop: &crossbeam_channel::Receiver<()>,
+    rumble: &crossbeam_channel::Receiver<Rumble>,
+    mut on_rumble: impl FnMut(Rumble),
+) -> bool {
+    if !matches!(stop.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)) {
+        return false;
+    }
+    while let Ok(r) = rumble.try_recv() {
+        on_rumble(r);
+    }
+    let deadline = Instant::now() + wait;
+    loop {
+        let Some(left) = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            return true;
+        };
+        crossbeam_channel::select! {
+            recv(stop) -> _ => return false,
+            recv(rumble) -> msg => match msg {
+                Ok(r) => {
+                    on_rumble(r);
+                    while let Ok(r) = rumble.try_recv() {
+                        on_rumble(r);
+                    }
+                }
+                Err(_) => return false,
+            },
+            default(left) => return true,
+        }
+    }
+}
+
 /// What a controller in mouse mode drives: the pointer the mouse drives.
 pub struct PadMouse {
     pub pointer: Arc<parking_lot::Mutex<PointerState>>,
@@ -256,5 +297,39 @@ mod tests {
         );
         let gone = slot.disconnect(1, &mut seq, None);
         assert_eq!((gone.connected, gone.seq), (false, 3));
+    }
+
+    #[test]
+    fn wait_or_rumble_delivers_rumble_and_stops_immediately() {
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
+        let (rumble_tx, rumble_rx) = rumble_channel();
+
+        let (delivered_tx, delivered_rx) = crossbeam_channel::bounded(4);
+        let worker = std::thread::spawn(move || {
+            let started = Instant::now();
+            let kept_going = wait_or_rumble(Duration::from_secs(5), &stop_rx, &rumble_rx, |r| {
+                let _ = delivered_tx.send((r, started.elapsed()));
+            });
+            (kept_going, started.elapsed())
+        });
+
+        std::thread::sleep(Duration::from_millis(20));
+        rumble_tx.send((0, 1000, 2000)).unwrap();
+        let (rumble, at) = delivered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("rumble delivered promptly");
+        assert_eq!(rumble, (0, 1000, 2000));
+        assert!(at < Duration::from_millis(500), "rumble took {at:?}");
+
+        let stop_at = Instant::now();
+        drop(stop_tx);
+        let (kept_going, total) = worker.join().unwrap();
+        assert!(!kept_going, "stop ended the wait");
+        assert!(
+            stop_at.elapsed() < Duration::from_millis(500),
+            "stop took {:?}",
+            stop_at.elapsed()
+        );
+        assert!(total < Duration::from_secs(1));
     }
 }

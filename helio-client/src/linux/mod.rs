@@ -48,6 +48,7 @@ use render::{Gpu, Layout, RenderShared};
 pub struct Session {
     child: Arc<Mutex<Child>>,
     stdin: Option<ChildStdin>,
+    exited: crossbeam_channel::Receiver<()>,
     watcher: Option<JoinHandle<()>>,
 }
 
@@ -73,6 +74,7 @@ pub fn spawn(
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().ok_or("no output from the stream")?;
     let child = Arc::new(Mutex::new(child));
+    let (exited_tx, exited) = crossbeam_channel::bounded::<()>(1);
     let watcher = {
         let child = child.clone();
         std::thread::Builder::new()
@@ -88,6 +90,7 @@ pub fn spawn(
                     }
                 }
                 let status = child.lock().wait().ok();
+                let _ = exited_tx.try_send(());
                 on_end(match reason {
                     Some(r) => r,
                     None => Some(format!(
@@ -101,6 +104,7 @@ pub fn spawn(
     Ok(Session {
         child,
         stdin,
+        exited,
         watcher: Some(watcher),
     })
 }
@@ -112,13 +116,12 @@ impl Session {
         if let Some(mut stdin) = self.stdin.take() {
             let _ = writeln!(stdin, "quit");
         }
-        for _ in 0..30 {
-            if self.child.lock().try_wait().ok().flatten().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+        if matches!(
+            self.exited.recv_timeout(Duration::from_secs(3)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ) {
+            let _ = self.child.lock().kill();
         }
-        let _ = self.child.lock().kill();
         if let Some(t) = self.watcher.take() {
             let _ = t.join();
         }
@@ -829,4 +832,59 @@ pub fn run(
     };
     event_loop.run_app(&mut app).map_err(|e| e.to_string())?;
     app.outcome.unwrap_or(Ok(None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_close_wakes_immediately_when_child_exits() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read _line; printf '%snull\\n' 'HELIO_ENDED '"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().unwrap();
+        let child = Arc::new(Mutex::new(child));
+        let (exited_tx, exited) = crossbeam_channel::bounded::<()>(1);
+        let (ended_tx, ended_rx) = crossbeam_channel::bounded::<Option<String>>(1);
+        let watcher = {
+            let child = child.clone();
+            std::thread::spawn(move || {
+                let mut reason: Option<Option<String>> = None;
+                for line in std::io::BufReader::new(stdout)
+                    .lines()
+                    .map_while(Result::ok)
+                {
+                    if let Some(json) = line.strip_prefix(ENDED) {
+                        reason = serde_json::from_str::<Option<String>>(json).ok();
+                    }
+                }
+                let _ = child.lock().wait();
+                let _ = exited_tx.try_send(());
+                let _ = ended_tx.send(reason.flatten());
+            })
+        };
+        let mut session = Session {
+            child,
+            stdin,
+            exited,
+            watcher: Some(watcher),
+        };
+        let started = std::time::Instant::now();
+        session.close();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "session close took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(ended_rx.try_recv().unwrap(), None);
+        // Second close must return immediately without waiting 3 s.
+        let second = std::time::Instant::now();
+        session.close();
+        assert!(second.elapsed() < Duration::from_millis(100));
+    }
 }

@@ -425,6 +425,18 @@ impl Endpoint {
         self.socket.set_read_timeout(Some(timeout))
     }
 
+    /// Put the underlying UDP socket into or out of non-blocking mode (for
+    /// callers multiplexing `recv` with `mio::Poll`).
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.socket.set_nonblocking(nonblocking)
+    }
+
+    /// Clone the underlying UDP socket handle so a caller can register it with
+    /// `mio::Poll` alongside a `mio::Waker`.
+    pub fn try_clone_socket(&self) -> io::Result<UdpSocket> {
+        self.socket.try_clone()
+    }
+
     pub fn local_port(&self) -> u16 {
         self.socket.local_addr().map(|a| a.port()).unwrap_or(0)
     }

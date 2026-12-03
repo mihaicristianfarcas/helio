@@ -4,7 +4,8 @@
 
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use helio_transport::{Identity, PublicIdentity};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,40 @@ pub fn tunnel_port(dir: &Path) -> u16 {
 /// tunnel port lets go of it when this is not zero.
 static STREAMS_WAITING: AtomicUsize = AtomicUsize::new(0);
 
+type BorrowWakers = parking_lot::Mutex<Vec<(u64, Arc<mio::Waker>)>>;
+
+/// Wakers for in-process borrowers of the tunnel port so
+/// [`TunnelLock::for_stream`] interrupts them immediately without polling.
+fn borrow_wakers() -> &'static BorrowWakers {
+    static WAKERS: OnceLock<BorrowWakers> = OnceLock::new();
+    WAKERS.get_or_init(|| parking_lot::Mutex::new(Vec::new()))
+}
+
+/// Keeps a borrower's `mio::Waker` registered with [`TunnelLock::for_stream`]
+/// for the lifetime of the borrow.
+pub struct BorrowWake {
+    id: u64,
+}
+
+impl BorrowWake {
+    pub fn register(waker: Arc<mio::Waker>) -> BorrowWake {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        borrow_wakers().lock().push((id, waker.clone()));
+        // A stream may have begun waiting just before we registered.
+        if stream_waiting() {
+            let _ = waker.wake();
+        }
+        BorrowWake { id }
+    }
+}
+
+impl Drop for BorrowWake {
+    fn drop(&mut self) {
+        borrow_wakers().lock().retain(|(id, _)| *id != self.id);
+    }
+}
+
 /// Who is using this identity's tunnel. Streams hold the lock shared, so
 /// two can run at once (to different hosts). The host list's probe and the
 /// presence check borrow the tunnel port between streams and hold the lock
@@ -74,12 +109,15 @@ pub struct TunnelLock {
 
 impl TunnelLock {
     /// For a stream. Waits while the port is borrowed: a borrower in this
-    /// process lets go within one receive timeout (it watches
-    /// [`stream_waiting`]); one in another process, within its own time
-    /// (1.5 s for the probe). None if the lock file cannot be opened.
+    /// process is woken immediately through [`BorrowWake`]; one in another
+    /// process lets go within its own time (1.5 s for the probe). None if the
+    /// lock file cannot be opened.
     pub fn for_stream(dir: &Path) -> Option<TunnelLock> {
         let file = Self::open(dir)?;
         STREAMS_WAITING.fetch_add(1, Ordering::SeqCst);
+        for (_, waker) in borrow_wakers().lock().iter() {
+            let _ = waker.wake();
+        }
         let locked = file.lock_shared();
         STREAMS_WAITING.fetch_sub(1, Ordering::SeqCst);
         locked.ok().map(|()| TunnelLock { _held: file })
@@ -513,6 +551,38 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("port"), "0").unwrap();
         assert_ne!(tunnel_port(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stream_wakes_a_borrowers_mio_poll_immediately() {
+        let _serial = serial();
+        let dir = scratch("borrow-wake");
+        let borrowed = TunnelLock::for_borrowing(&dir).expect("nothing holds it");
+        let mut poll = mio::Poll::new().unwrap();
+        let waker = Arc::new(mio::Waker::new(poll.registry(), mio::Token(1)).unwrap());
+        let _wake = BorrowWake::register(waker);
+
+        let started = std::time::Instant::now();
+        let stream_thread = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                TunnelLock::for_stream(&dir).is_some()
+            })
+        };
+        let mut events = mio::Events::with_capacity(4);
+        poll.poll(&mut events, Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "borrow wake took {:?}",
+            started.elapsed()
+        );
+        assert!(stream_waiting());
+        drop(borrowed);
+        assert!(stream_thread.join().unwrap());
+        assert!(!stream_waiting());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -361,7 +361,15 @@ fn ask_tunnel(dir: &Path, hosts: &[&KnownHost]) -> Option<(Vec<Option<SocketAddr
 
     let _lock = crate::store::TunnelLock::for_borrowing(dir)?;
     let endpoint = Endpoint::bind(identity, crate::store::tunnel_port(dir)).ok()?;
-    endpoint.set_recv_timeout(Duration::from_millis(20)).ok()?;
+    endpoint.set_nonblocking(true).ok()?;
+    let sock_clone = endpoint.try_clone_socket().ok()?;
+    sock_clone.set_nonblocking(true).ok()?;
+    let mut mio_sock = mio::net::UdpSocket::from_std(sock_clone);
+    const SOCK_TOKEN: mio::Token = mio::Token(0);
+    const WAKE_TOKEN: mio::Token = mio::Token(1);
+    let mut poll = mio::Poll::new().ok()?;
+    let waker = Arc::new(mio::Waker::new(poll.registry(), WAKE_TOKEN).ok()?);
+    let _wake = crate::store::BorrowWake::register(waker);
     if want_stun {
         stun.probe(|d, to| {
             let _ = endpoint.send_raw(d, to);
@@ -392,21 +400,61 @@ fn ask_tunnel(dir: &Path, hosts: &[&KnownHost]) -> Option<(Vec<Option<SocketAddr
     };
     initiate();
     let started = Instant::now();
+    let probe_end = started + TUNNEL_PROBE_FOR;
+    let retry_at = started + TUNNEL_RETRY_AFTER;
     let mut retried = false;
     let mut buf = vec![0u8; 65_536];
-    while started.elapsed() < TUNNEL_PROBE_FOR
-        && !peers.iter().flatten().all(|(p, _)| p.is_established())
-    {
+    let mut events = mio::Events::with_capacity(8);
+    loop {
         if crate::store::stream_waiting() {
             return None;
         }
-        if !retried && started.elapsed() >= TUNNEL_RETRY_AFTER {
+        // Drain every queued datagram before sleeping in `poll`.
+        // Handshake answers are taken in by the endpoint itself.
+        loop {
+            match endpoint.recv(&mut buf) {
+                Ok(Received::Foreign(from, n)) => {
+                    stun.on_datagram(from, &buf[..n]);
+                }
+                Ok(Received::Timeout) => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        if peers.iter().flatten().all(|(p, _)| p.is_established()) {
+            break;
+        }
+        let now = Instant::now();
+        if now >= probe_end {
+            break;
+        }
+        if !retried && now >= retry_at {
             retried = true;
             initiate();
+            continue;
         }
-        // Handshake answers are taken in by the endpoint itself.
-        if let Ok(Received::Foreign(from, n)) = endpoint.recv(&mut buf) {
-            stun.on_datagram(from, &buf[..n]);
+        let next_deadline = if !retried {
+            retry_at.min(probe_end)
+        } else {
+            probe_end
+        };
+        let Some(left) = next_deadline
+            .checked_duration_since(now)
+            .filter(|d| !d.is_zero())
+        else {
+            continue;
+        };
+        // Register/deregister around each wait so Windows AFD re-arms cleanly
+        // even though `endpoint.recv` drains the original socket handle.
+        poll.registry()
+            .register(&mut mio_sock, SOCK_TOKEN, mio::Interest::READABLE)
+            .ok()?;
+        let polled = poll.poll(&mut events, Some(left));
+        let _ = poll.registry().deregister(&mut mio_sock);
+        match polled {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
         }
     }
     let answered = peers
@@ -623,6 +671,45 @@ mod tests {
         let saved = super::pair(&dir, addr, "laptop", "4821", || {}).unwrap();
         assert_eq!(saved.address, "127.0.0.1:49123");
         server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stream_wakes_an_in_flight_tunnel_probe_immediately() {
+        let _serial = crate::store::tests::serial();
+        let (dir, _) = client_dir("probe-preempt");
+        // Silent target so ask_tunnel would otherwise block for TUNNEL_PROBE_FOR.
+        let silent = Identity::generate();
+        let (x, m) = silent.public().to_b64();
+        let known = KnownHost::by_hand("gaming-pc", "127.0.0.1:9", &x, &m);
+
+        let probe_thread = {
+            let dir = dir.clone();
+            std::thread::spawn(move || ask_tunnel(&dir, &[&known]))
+        };
+        let wait_limit = Instant::now() + Duration::from_secs(2);
+        while crate::store::TunnelLock::for_borrowing(&dir).is_some() {
+            assert!(
+                Instant::now() < wait_limit,
+                "ask_tunnel never borrowed the lock"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        let started = Instant::now();
+        let _stream = crate::store::TunnelLock::for_stream(&dir).expect("stream lock");
+        let lock_elapsed = started.elapsed();
+        let result = probe_thread.join().unwrap();
+        assert!(
+            lock_elapsed < Duration::from_millis(250),
+            "TunnelLock::for_stream waited {lock_elapsed:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "preempting ask_tunnel took {:?}",
+            started.elapsed()
+        );
+        assert!(result.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

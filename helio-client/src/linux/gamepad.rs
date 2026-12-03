@@ -3,24 +3,22 @@
 //! Xbox 360 pads, slot for slot in the order they connect. The host's rumble
 //! plays as force feedback, the heavy motor as the strong effect.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Replay, Ticks};
 use gilrs::{Axis, Button, GamepadId, Gilrs};
 use helio_proto::control::Control;
 use helio_proto::gamepad::{button, GamepadState, MAX_PADS};
 
-use crate::pad::{PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
+use crate::pad::{wait_or_rumble, PadMouse, PadSlot, Rumble, RUMBLE_TIMEOUT};
 
 const POLL: Duration = Duration::from_millis(4);
 const IDLE_POLL: Duration = Duration::from_millis(100);
 
 pub struct Gamepads {
-    stop: Arc<AtomicBool>,
+    stop: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -30,24 +28,24 @@ impl Gamepads {
         rumble: Receiver<Rumble>,
         mouse: Option<PadMouse>,
     ) -> Gamepads {
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let stop = stop.clone();
-            std::thread::Builder::new()
-                .name("helio-gamepads".into())
-                .spawn(move || match Gilrs::new() {
-                    Ok(gilrs) => poll_loop(gilrs, &stop, &send, &rumble, mouse.as_ref()),
-                    Err(e) => tracing::info!(error = %e, "no controllers (gilrs)"),
-                })
-                .ok()
-        };
-        Gamepads { stop, thread }
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded(1);
+        let thread = std::thread::Builder::new()
+            .name("helio-gamepads".into())
+            .spawn(move || match Gilrs::new() {
+                Ok(gilrs) => poll_loop(gilrs, &stop_rx, &send, &rumble, mouse.as_ref()),
+                Err(e) => tracing::info!(error = %e, "no controllers (gilrs)"),
+            })
+            .ok();
+        Gamepads {
+            stop: Some(stop_tx),
+            thread,
+        }
     }
 }
 
 impl Drop for Gamepads {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        drop(self.stop.take());
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -135,7 +133,7 @@ fn rumble_effect(
 
 fn poll_loop(
     mut gilrs: Gilrs,
-    stop: &AtomicBool,
+    stop: &Receiver<()>,
     send: &dyn Fn(Control),
     rumble: &Receiver<Rumble>,
     mouse: Option<&PadMouse>,
@@ -143,7 +141,7 @@ fn poll_loop(
     let mut slots: [Option<Slot>; MAX_PADS] = Default::default();
     let mut seq = [0u16; MAX_PADS];
     let mut last_poll = Instant::now();
-    while !stop.load(Ordering::Relaxed) {
+    loop {
         // Events keep gilrs' state current; the state is read below.
         while gilrs.next_event().is_some() {}
         let now = Instant::now();
@@ -199,18 +197,6 @@ fn poll_loop(
                 send(Control::Gamepad(msg));
             }
         }
-        // The host's rumble.
-        while let Ok((index, low, high)) = rumble.try_recv() {
-            let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
-                continue;
-            };
-            slot.effect = if low != 0 || high != 0 {
-                rumble_effect(&mut gilrs, slot.id, low, high)
-            } else {
-                None
-            };
-            slot.rumble_at = (low != 0 || high != 0).then_some(now);
-        }
         for slot in slots.iter_mut().flatten() {
             if slot
                 .rumble_at
@@ -220,11 +206,24 @@ fn poll_loop(
                 slot.rumble_at = None;
             }
         }
-        std::thread::sleep(if slots.iter().all(Option::is_none) {
+        let wait = if slots.iter().all(Option::is_none) {
             IDLE_POLL
         } else {
             POLL
-        });
+        };
+        if !wait_or_rumble(wait, stop, rumble, |(index, low, high)| {
+            let Some(slot) = slots.get_mut(index as usize).and_then(Option::as_mut) else {
+                return;
+            };
+            slot.effect = if low != 0 || high != 0 {
+                rumble_effect(&mut gilrs, slot.id, low, high)
+            } else {
+                None
+            };
+            slot.rumble_at = (low != 0 || high != 0).then_some(Instant::now());
+        }) {
+            break;
+        }
     }
     for (i, slot) in slots.iter().enumerate() {
         if slot.is_some() {
