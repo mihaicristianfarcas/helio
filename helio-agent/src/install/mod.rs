@@ -1,9 +1,10 @@
 //! Helio's MCP server in other agents' settings: Claude Code, Codex,
-//! OpenCode, Gemini CLI, Cursor, Copilot CLI, Factory's Droid, Amp, Kiro,
-//! Claude Desktop, and Diri's own agent accounts. Adding it writes one entry,
-//! `helio`, into the file each of them reads its MCP servers from, the
-//! way its own `mcp add` would; removing it takes that entry out and leaves
-//! the rest of the file as it was.
+//! OpenCode, Gemini CLI, Antigravity CLI, Qwen Code, Cursor, Copilot CLI,
+//! Factory's Droid, Amp, Kiro, Crush, Cline CLI, Kilo Code, Claude Desktop,
+//! and Diri's own agent accounts. Adding it writes one entry, `helio`, into
+//! the file each of them reads its MCP servers from, the way its own `mcp
+//! add` would; removing it takes that entry out and leaves the rest of the
+//! file as it was.
 //!
 //! The files are edited here rather than through each agent's CLI: not every
 //! agent has one, a GUI app does not find them on its `PATH`, and Diri's
@@ -11,9 +12,10 @@
 //! `CLAUDE_CONFIG_DIR`) that a CLI only reaches through its environment.
 //! JSON keeps its keys in their order and its indentation; Codex's TOML keeps
 //! its comments (`toml_edit`). A file that is not plain JSON (JSONC, with
-//! comments, as OpenCode and Zed allow) is not rewritten: the person is told
-//! to add the entry by hand. Writes go to a temporary file renamed over the
-//! old one, keeping its permissions (`~/.claude.json` is the owner's alone).
+//! comments, as OpenCode, Kilo Code and Zed allow) is not rewritten: the
+//! person is told to add the entry by hand. Writes go to a temporary file
+//! renamed over the old one, keeping its permissions (`~/.claude.json` is the
+//! owner's alone).
 //!
 //! The server is this program with `mcp` (`Helio mcp`, `helio-agent mcp`), and
 //! `--data-dir` when Helio's data folder was moved (`HELIO_DATA_DIR`), since

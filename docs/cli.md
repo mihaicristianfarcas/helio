@@ -174,7 +174,7 @@ change them without a restart.
 | `helio-agent converse --host NAME [FLAGS] MESSAGE [--then MESSAGE ...]` | A conversation: each message a turn, on one connection |
 | `helio-agent mcp [FLAGS]` | The MCP server on stdin/stdout (what `Helio mcp` runs) |
 | `helio-agent mcp status` | Each agent this computer has (Claude Code, Codex, OpenCode, ...), and whether the server is in its settings |
-| `helio-agent mcp install APP ... \| --all` | Add the server to those agents' settings (`claude-code`, `codex`, `opencode`, `gemini`, `cursor`, `copilot`, `droid`, `amp`, `kiro`, `claude-desktop`, `diri`); `--all`: every one found here |
+| `helio-agent mcp install APP ... \| --all` | Add the server to those agents' settings (`claude-code`, `codex`, `opencode`, `gemini`, `antigravity`, `qwen`, `cursor`, `copilot`, `droid`, `amp`, `kiro`, `crush`, `cline`, `kilo`, `claude-desktop`, `diri`); `--all`: every one found here |
 | `helio-agent mcp uninstall APP ... \| --all` | Take it out again |
 
 `run` and `converse` flags: `--host NAME` (the default: the only host the
