@@ -20,7 +20,7 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
 use helio_ui::{
     button, choice_row, footnote, icon, page_header, rows, section, ButtonKind, IconName, Metrics,
-    Theme,
+    Theme, Type,
 };
 
 use crate::app::{HelioApp, Page};
@@ -259,7 +259,7 @@ impl HelioApp {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(Type::SMALL))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if on { t.primary } else { t.tertiary })
                     .when(!on, |d| {
@@ -350,7 +350,7 @@ impl HelioApp {
     fn setup_welcome(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
         let line = |text: &'static str| {
             div()
-                .text_size(px(14.0))
+                .text_size(px(Type::WELCOME_BODY))
                 .line_height(px(21.0))
                 .text_color(t.secondary)
                 .text_center()
@@ -368,7 +368,7 @@ impl HelioApp {
             .child(
                 div()
                     .pt(px(16.0))
-                    .text_size(px(28.0))
+                    .text_size(px(Type::WELCOME))
                     .font_weight(FontWeight::BOLD)
                     .child("Welcome to Helio"),
             )
@@ -615,7 +615,7 @@ impl HelioApp {
             vec![div()
                 .px(px(12.0))
                 .py(px(14.0))
-                .text_size(px(12.5))
+                .text_size(px(Type::LABEL))
                 .text_color(t.tertiary)
                 .child("No paired hosts yet.")
                 .into_any_element()]

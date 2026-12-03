@@ -341,7 +341,7 @@ fn render_block(
             .border_1()
             .border_color(t.card_stroke)
             .font_family(crate::mono_font())
-            .text_size(px(12.0))
+            .text_size(px(Type::SMALL))
             .line_height(px(17.0))
             .text_color(t.primary.alpha(0.9))
             .child(code.clone())

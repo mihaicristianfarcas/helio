@@ -299,13 +299,13 @@ impl HostPages {
             .gap(px(4.0))
             .child(
                 div()
-                    .text_size(px(17.0))
+                    .text_size(px(Type::HEADING))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("What {} may do", c.name)),
             )
             .child(
                 div()
-                    .text_size(px(Type::META + 0.5))
+                    .text_size(px(Type::DETAIL))
                     .line_height(px(16.0))
                     .text_color(t.secondary)
                     .child(note),

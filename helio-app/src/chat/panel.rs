@@ -52,7 +52,7 @@ pub(super) fn plan_card(plan: &[PlanStep], t: Theme) -> impl IntoElement {
         helio_ui::card(t)
             .px(px(12.0))
             .py(px(10.0))
-            .text_size(px(Type::META + 0.5))
+            .text_size(px(Type::DETAIL))
             .line_height(px(16.0))
             .text_color(t.tertiary)
             .child(
@@ -93,7 +93,7 @@ pub(super) fn plan_card(plan: &[PlanStep], t: Theme) -> impl IntoElement {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(Type::BODY - 0.5))
+                        .text_size(px(Type::LABEL))
                         .line_height(px(17.0))
                         .text_color(match p.status {
                             PlanStatus::Done => t.tertiary,
@@ -206,7 +206,7 @@ pub(super) fn session_card(chat: &Chat, watching: bool, t: Theme) -> impl IntoEl
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(Type::BODY - 0.5))
+                    .text_size(px(Type::LABEL))
                     .text_color(t.secondary)
                     .child(label),
             )
@@ -216,7 +216,7 @@ pub(super) fn session_card(chat: &Chat, watching: bool, t: Theme) -> impl IntoEl
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(Type::BODY - 0.5))
+                    .text_size(px(Type::LABEL))
                     .child(value),
             )
             .into_any_element()
@@ -295,7 +295,7 @@ impl HelioApp {
                     div()
                         .max_w(px(260.0))
                         .text_center()
-                        .text_size(px(Type::META + 0.5))
+                        .text_size(px(Type::DETAIL))
                         .line_height(px(16.0))
                         .text_color(t.tertiary)
                         .child(
@@ -408,7 +408,7 @@ impl HelioApp {
         let strip = if thumbs.is_empty() {
             div()
                 .px(px(2.0))
-                .text_size(px(Type::META + 0.5))
+                .text_size(px(Type::DETAIL))
                 .text_color(t.tertiary)
                 .child("Each action the agent takes adds a step here.")
                 .into_any_element()
@@ -458,7 +458,7 @@ impl HelioApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(Type::META + 0.5))
+                                    .text_size(px(Type::DETAIL))
                                     .line_height(px(16.0))
                                     .text_color(t.tertiary)
                                     .child(if watching {

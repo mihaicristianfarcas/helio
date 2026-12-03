@@ -69,7 +69,7 @@ impl HostPages {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .text_size(px(12.5))
+                        .text_size(px(Type::LABEL))
                         .line_height(px(17.0))
                         .text_color(t.tertiary)
                         .child(format!(
@@ -92,7 +92,7 @@ impl HostPages {
             vec![div()
                 .px(px(12.0))
                 .py(px(14.0))
-                .text_size(px(12.5))
+                .text_size(px(Type::LABEL))
                 .text_color(t.tertiary)
                 .child("No paired devices yet.")
                 .into_any_element()]
@@ -169,18 +169,18 @@ impl HostPages {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(div().text_size(px(Type::META + 0.5)).text_color(t.secondary).child("What it may do here"))
+                    .child(div().text_size(px(Type::DETAIL)).text_color(t.secondary).child("What it may do here"))
                     .child(may),
             )
             .when(p.agent, |d| {
-                d.child(div().pl(px(28.0)).text_size(px(Type::META + 0.5)).line_height(px(16.0)).text_color(t.tertiary).child(
+                d.child(div().pl(px(28.0)).text_size(px(Type::DETAIL)).line_height(px(16.0)).text_color(t.tertiary).child(
                     "An AI agent asks to use this computer. Whatever it may do, it never acts \
                         while a person streams or on a secure screen, and you can watch, \
                         pause or stop it.",
                 ))
             })
             .when(!p.agent && p.permissions == Permissions::SEE_ONLY, |d| {
-                d.child(div().pl(px(28.0)).text_size(px(Type::META + 0.5)).line_height(px(16.0)).text_color(t.tertiary).child(
+                d.child(div().pl(px(28.0)).text_size(px(Type::DETAIL)).line_height(px(16.0)).text_color(t.tertiary).child(
                     "The first device paired here may do everything; later ones see only, \
                         unless you choose more. Choose Everything for a device of your own.",
                 ))

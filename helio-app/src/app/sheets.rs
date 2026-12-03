@@ -5,7 +5,7 @@ use gpui::{
     anchored, deferred, div, prelude::*, px, AnyElement, App, ClickEvent, Context, FontWeight,
     Window,
 };
-use helio_ui::{button, field, spinner, IconName, Radius, Theme};
+use helio_ui::{button, field, spinner, IconName, Radius, Theme, Type};
 
 use crate::model::{Item, PairState};
 
@@ -28,7 +28,7 @@ pub(super) fn pin_digits(pin: &str, t: Theme) -> impl IntoElement {
                 .bg(t.control)
                 .border_1()
                 .border_color(t.control_stroke)
-                .text_size(px(34.0))
+                .text_size(px(Type::PIN))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.primary)
                 .child(c.to_string())
@@ -107,7 +107,7 @@ impl HelioApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(7.0))
-                                .text_size(px(12.0))
+                                .text_size(px(Type::SMALL))
                                 .text_color(t.secondary)
                                 .child(spinner("pair-spin", 12.0, t.tertiary))
                                 .child(if waiting {

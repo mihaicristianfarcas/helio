@@ -103,6 +103,9 @@ pub fn divider(id: impl Into<ElementId>, edge: Edge, at: f32) -> Stateful<Div> {
 
 /// The caption buttons' height, as Windows 11 draws them.
 const CAPTION_HEIGHT: Pixels = px(32.0);
+/// The caption buttons' glyphs' size: Windows 11 draws Segoe Fluent Icons'
+/// at 10 pt in its own title bars.
+const CAPTION_GLYPH: f32 = 10.0;
 
 /// Windows: minimize, maximize (or restore) and close at the window's top
 /// right, over everything (sheets too: the window can always be closed).
@@ -135,7 +138,7 @@ pub fn caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(10.0))
+            .text_size(px(CAPTION_GLYPH))
             .text_color(ink)
             .hover(move |s| {
                 if close {
@@ -295,7 +298,7 @@ pub fn sidebar_foot(t: Theme) -> Div {
         .px(px(17.0))
         .pb(px(SIDEBAR_EDGE))
         .pt(px(6.0))
-        .text_size(px(12.0))
+        .text_size(px(Type::SMALL))
         .text_color(t.tertiary)
 }
 

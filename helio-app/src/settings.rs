@@ -489,7 +489,7 @@ impl HelioApp {
             .child(
                 div()
                     .w(px(64.0))
-                    .text_size(px(12.0))
+                    .text_size(px(Type::SMALL))
                     .text_color(if p.auto_bitrate {
                         t.tertiary
                     } else {
