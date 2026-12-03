@@ -12,7 +12,7 @@ post-quantum WireGuard tunnel.
 - **Install:** [download for macOS, Windows or Linux](https://helio.mihaicristian.dev/#install),
   [Homebrew](docs/install.md#with-homebrew-macos), or
   [build from source](docs/install.md#building-from-source).
-- **Against Moonlight:** [frames shown, starts and clicks, measured](docs/benchmarks.md).
+- **Against Moonlight:** [latency, load, starts and bad links, measured](docs/benchmarks.md).
 - **What to trust:** [how it's built and verified](docs/verification.md),
   and its [known limitations](#known-limitations).
 
@@ -25,10 +25,11 @@ switch, off until you turn it on) it lets them play this one, through
 - **Moonlight-class streaming**: HEVC or H.264, hardware encode and decode,
   HDR and YUV 4:4:4, loss repaired by reference invalidation, frame pacing
   at the client display's exact rate, stereo to 7.1 sound, controllers with
-  rumble. At 2560x1440 and 120 fps it showed 97% of the host's frames,
-  against 83–86% for Moonlight with Sunshine or Apollo, on the same two
-  computers at the same rate on the wire, while the client's screen was
-  recorded ([benchmarks](docs/benchmarks.md#frames-shown)).
+  rumble. At 2560x1440 and 120 fps on the same two computers at equal wire
+  rate, Helio matches or beats Moonlight on click latency while using 38%
+  less client CPU (24% vs 39% of a core) and less than half the memory
+  (98 vs 224–226 MB), starting a stream in ~1.1 s (0.4 s returning) against
+  Moonlight's 2.8–4.3 s ([benchmarks](docs/benchmarks.md)).
 - **Post-quantum**: every packet travels in pq-boringtun (WireGuard with
   ML-KEM-768), and pairing is a hybrid SPAKE2 + ML-KEM PIN exchange.
 - **A virtual display at the client's exact resolution** on Windows, macOS and
@@ -76,7 +77,7 @@ switch, off until you turn it on) it lets them play this one, through
 | Linux | works under X11 and Wayland; tested in a container | works under X11 and Wayland; a virtual display on GNOME and KDE, elsewhere the screen as it is, scaled; no controllers |
 
 Helio needs macOS 14 or later, or 64-bit Windows 10 or 11. It has been
-tested on macOS 26 and Windows 11 25H2; the older versions are not
+tested on macOS 26 and 27 and Windows 11 25H2; the older versions are not
 verified yet. What is verified and what is not, and how:
 [docs/verification.md](docs/verification.md). Feature by feature against
 Moonlight + Sunshine: [docs/parity.md](docs/parity.md).
