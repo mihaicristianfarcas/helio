@@ -69,7 +69,9 @@ Windows handles them as its own (snap layouts on maximize, the double-click
 maximizing), since its title bar would sit opaque and dark above the glass.
 Linux keeps the system's title bar.
 
-The window opens where it was left, as big, on the display it was on (on a
+The first time, the window opens 1240 × 780 points in the middle of the
+main display, smaller on a screen that has no room for that. After that it
+opens where it was left, as big, on the display it was on (on a
 Mac, in that display's middle if the place is off it since; in the middle of
 the main display if that display is gone), maximized or full screen if it
 was. The sidebar, and an agent session's side panel (what the agent sees),
