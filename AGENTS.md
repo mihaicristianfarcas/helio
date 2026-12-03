@@ -92,6 +92,13 @@ run on macOS, Windows and Linux, over shared libraries (`helio-*`).
   ones call `priority::latency_critical()`. Hand data between threads over
   channels (crossbeam); bound them where backpressure matters, and say what
   happens when one is full.
+- **Wait on events, not sleeps.** Do not poll a flag, socket or deadline in
+  a `sleep` loop or short read-timeout loop when a `Condvar`, channel
+  (`crossbeam_channel::select!`), `mio::Poll` + `mio::Waker` or OS primitive
+  (`eventfd`, `CFRunLoop`) can wake the thread directly. Poll only when the
+  underlying API or protocol offers no wakeup (cross-process file IPC,
+  hardware or OS state without a callback, or a hot-path loop that already
+  drives periodic timers), and say why in a comment.
 - **Errors**: libraries return typed errors (`CaptureError`,
   `EncodeError`) or `Result<_, String>` with a message a person can act on;
   user-facing text says what happened and what to do. `unwrap`/`expect` only
