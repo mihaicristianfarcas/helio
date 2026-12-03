@@ -207,6 +207,7 @@ pub(crate) fn new_tunn(
     own: &Identity,
     peer: &PublicIdentity,
     index: u32,
+    rate_limiter: Option<Arc<RateLimiter>>,
 ) -> Result<Tunn, TransportError> {
     let mut tunn = Tunn::new(
         own.x25519().clone(),
@@ -214,7 +215,7 @@ pub(crate) fn new_tunn(
         None,
         Some(KEEPALIVE_SECS),
         index,
-        None,
+        rate_limiter,
     );
     // Order matters: set_pq_static_auth refuses a path MTU below its floor.
     tunn.set_pq_path_mtu(PATH_MTU)
@@ -255,7 +256,9 @@ pub struct Endpoint {
     seg_routes: Mutex<HashMap<(SocketAddr, u32), (PeerId, Instant)>>,
     /// The check every first handshake datagram passes before its sender is
     /// looked up: mac1, and under load a cookie (see [`Endpoint::admit`]).
-    handshake_gate: RateLimiter,
+    /// Shared with every peer's `Tunn` so cookies issued by `admit` and
+    /// validated inside `decapsulate` use the same secret key.
+    handshake_gate: Arc<RateLimiter>,
     epoch: Instant,
     test_loss: Option<TestLoss>,
 }
@@ -375,7 +378,10 @@ impl Endpoint {
             peers: RwLock::new(HashMap::new()),
             by_key: RwLock::new(HashMap::new()),
             seg_routes: Mutex::new(HashMap::new()),
-            handshake_gate: RateLimiter::new(&identity.x25519_public(), HANDSHAKE_RATE_LIMIT),
+            handshake_gate: Arc::new(RateLimiter::new(
+                &identity.x25519_public(),
+                HANDSHAKE_RATE_LIMIT,
+            )),
             epoch: Instant::now(),
             test_loss: TestLoss::from_env(),
         })
@@ -461,7 +467,12 @@ impl Endpoint {
                 }
             }
         };
-        let tunn = new_tunn(&self.identity, &public, id)?;
+        let tunn = new_tunn(
+            &self.identity,
+            &public,
+            id,
+            Some(Arc::clone(&self.handshake_gate)),
+        )?;
         let peer = Arc::new(Peer {
             id,
             public: public.clone(),
@@ -787,8 +798,12 @@ impl Endpoint {
         }
     }
 
-    fn route(&self, datagram: &[u8], src: SocketAddr) -> Option<Arc<Peer>> {
-        let by_index = |idx: u32| self.peer(idx >> 8);
+    /// Resolve the peer for an incoming WireGuard datagram. When `datagram` is
+    /// segment 0 of an init-direction segmented handshake, also returns its
+    /// `hs_id` so [`Endpoint::receive`] records the segment route only after
+    /// `decapsulate` authenticates the timestamp and segment tag.
+    fn route(&self, datagram: &[u8], src: SocketAddr) -> Option<(Arc<Peer>, Option<u32>)> {
+        let by_index = |idx: u32| self.peer(idx >> 8).map(|peer| (peer, None));
         let own_public = self.identity.x25519_public();
         match Tunn::parse_incoming_packet(datagram).ok()? {
             Packet::PacketData(p) => by_index(p.receiver_idx),
@@ -802,9 +817,9 @@ impl Endpoint {
                 }
                 let hh = parse_pqs_handshake_anon(self.identity.mlkem(), &own_public, p).ok()?;
                 self.peer_by_key(&hh.peer_static_public)
+                    .map(|peer| (peer, None))
             }
             Packet::PqSegment(p) => {
-                let mut routes = self.seg_routes.lock();
                 if p.seg_idx == 0 {
                     if !self.admit(datagram, src) {
                         return None;
@@ -812,15 +827,19 @@ impl Endpoint {
                     if let Ok(hh) =
                         parse_pqs_segment0_anon(self.identity.mlkem(), &own_public, p.chunk)
                     {
-                        let peer = self.peer_by_key(&hh.peer_static_public)?;
-                        routes.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
-                        routes.insert((src, p.hs_id), (peer.id, Instant::now()));
-                        return Some(peer);
+                        return self
+                            .peer_by_key(&hh.peer_static_public)
+                            .map(|peer| (peer, Some(p.hs_id)));
                     }
                     return by_index(p.hs_id);
                 }
-                match routes.get(&(src, p.hs_id)) {
-                    Some((id, _)) => self.peer(*id),
+                let id = self
+                    .seg_routes
+                    .lock()
+                    .get(&(src, p.hs_id))
+                    .map(|(id, _)| *id);
+                match id {
+                    Some(id) => self.peer(id).map(|peer| (peer, None)),
                     None => by_index(p.hs_id),
                 }
             }
@@ -869,7 +888,7 @@ impl Endpoint {
             return Ok(Received::Control);
         }
 
-        let Some(peer) = self.route(datagram, src) else {
+        let Some((peer, init_seg0_hs_id)) = self.route(datagram, src) else {
             return Ok(Received::Control);
         };
         let post = if out.len() >= SCRATCH {
@@ -906,10 +925,16 @@ impl Endpoint {
             }
             return Ok(Received::Control);
         }
-        // Authenticated: roaming and liveness. A segment that is only buffered
-        // counts: pq-boringtun authenticates before it buffers (the first by
-        // its prefix and timestamp, the rest by a tag keyed from it), so a
-        // peer can move before its handshake ends, and a replay cannot move it.
+        // Authenticated: roaming, liveness and segment routing. A segment that
+        // is only buffered counts: pq-boringtun authenticates before it buffers
+        // (the first by its prefix and timestamp, the rest by a tag keyed from
+        // it), so a peer can move before its handshake ends, and a replay or
+        // forgery can neither move it nor populate `seg_routes`.
+        if let Some(hs_id) = init_seg0_hs_id {
+            let mut routes = self.seg_routes.lock();
+            routes.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(10));
+            routes.insert((src, hs_id), (peer.id, Instant::now()));
+        }
         peer.set_addr(src);
         peer.last_rx_ms.store(self.now_ms(), Ordering::Relaxed);
         peer.rx_datagrams.fetch_add(1, Ordering::Relaxed);
@@ -1085,7 +1110,7 @@ mod tests {
     /// the segmented type-8 handshake, the one whose routing needs the
     /// host's ML-KEM decapsulation.
     fn first_initiation_datagram(host: &Endpoint, client: &Identity) -> Vec<u8> {
-        let mut tunn = new_tunn(client, host.identity().public(), 1).unwrap();
+        let mut tunn = new_tunn(client, host.identity().public(), 1, None).unwrap();
         let mut scratch = vec![0u8; SCRATCH];
         match tunn.format_handshake_initiation(&mut scratch, false) {
             TunnResult::WriteToNetwork(p) => p.to_vec(),
@@ -1140,7 +1165,7 @@ mod tests {
     /// segment, which `route` takes to the peer without the KEM.
     fn stranger_segment(host: &Endpoint, peer: PeerId) -> Vec<u8> {
         let stranger = Identity::generate();
-        let mut tunn = new_tunn(&stranger, host.identity().public(), peer).unwrap();
+        let mut tunn = new_tunn(&stranger, host.identity().public(), peer, None).unwrap();
         let mut scratch = vec![0u8; SCRATCH];
         match tunn.format_handshake_initiation(&mut scratch, false) {
             TunnResult::WriteManyToNetwork(s) => s.iter().nth(1).unwrap().to_vec(),
@@ -1223,7 +1248,7 @@ mod tests {
         let client = Identity::generate();
         let host = host_with(&client);
         let peer = host.peers().remove(0);
-        let mut tunn = new_tunn(&client, host.identity().public(), 1).unwrap();
+        let mut tunn = new_tunn(&client, host.identity().public(), 1, None).unwrap();
         let mut scratch = vec![0u8; SCRATCH];
         let mut out = vec![0u8; SCRATCH];
         let first = match tunn.format_handshake_initiation(&mut scratch, false) {
@@ -1246,7 +1271,7 @@ mod tests {
         let peer = host.peers().remove(0);
         peer.set_addr("127.0.0.1:9".parse().unwrap());
         let moved: SocketAddr = "127.0.0.1:7".parse().unwrap();
-        let mut tunn = new_tunn(&client, host.identity().public(), 1).unwrap();
+        let mut tunn = new_tunn(&client, host.identity().public(), 1, None).unwrap();
         let mut scratch = vec![0u8; SCRATCH];
         let mut out = vec![0u8; SCRATCH];
         match tunn.format_handshake_initiation(&mut scratch, false) {
@@ -1258,5 +1283,90 @@ mod tests {
             _ => panic!("no segmented initiation"),
         }
         assert_eq!(peer.addr(), Some(moved));
+    }
+
+    #[test]
+    fn a_replayed_first_segment_leaves_nothing_in_seg_routes() {
+        let client = Identity::generate();
+        let host = host_with(&client);
+        let legit = first_initiation_datagram(&host, &client);
+        let mut out = vec![0u8; SCRATCH];
+        let src_a: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let src_b: SocketAddr = "127.0.0.1:10".parse().unwrap();
+        // First copy authenticates and records its route; replaying it from
+        // another address still passes admit + parse_pqs_segment0_anon, but
+        // fails the timestamp replay check in decapsulate and must not record
+        // a route for src_b.
+        host.receive(&legit, src_a, &mut out).unwrap();
+        assert_eq!(host.seg_routes.lock().len(), 1);
+        host.receive(&legit, src_b, &mut out).unwrap();
+        assert_eq!(
+            host.seg_routes.lock().len(),
+            1,
+            "unauthenticated/replayed seg 0 must not insert into seg_routes"
+        );
+    }
+
+    #[test]
+    fn a_segmented_initiation_recovers_from_a_cookie_under_load() {
+        let host_id = Arc::new(Identity::generate());
+        let client_id = Arc::new(Identity::generate());
+        let host = Endpoint::bind(host_id.clone(), 0).unwrap();
+        let client = Endpoint::bind(client_id.clone(), 0).unwrap();
+        host.set_recv_timeout(Duration::from_millis(50)).unwrap();
+        client.set_recv_timeout(Duration::from_millis(50)).unwrap();
+
+        let host_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host.local_port());
+        let client_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), client.local_port());
+        let _host_client = host
+            .add_peer(client_id.public().clone(), Some(client_addr))
+            .unwrap();
+        let client_host = client
+            .add_peer(host_id.public().clone(), Some(host_addr))
+            .unwrap();
+
+        // Saturate host's shared handshake_gate so the next initiation requires a cookie.
+        let dummy = first_initiation_datagram(&host, &client_id);
+        let flood_src: SocketAddr = SRC.parse().unwrap();
+        for _ in 0..HANDSHAKE_RATE_LIMIT {
+            let _ = host.admit(&dummy, flood_src);
+        }
+
+        // First segmented initiation hits the under-load gate; host challenges
+        // seg 0 with a CookieReply, which client must decrypt using seg 0's mac1.
+        client.initiate(&client_host).unwrap();
+        let mut buf = vec![0u8; SCRATCH];
+        for _ in 0..6 {
+            if matches!(host.recv(&mut buf).unwrap(), Received::Timeout) {
+                break;
+            }
+        }
+        assert!(
+            matches!(client.recv(&mut buf).unwrap(), Received::Control),
+            "client should receive the host's cookie reply"
+        );
+
+        // Retransmit with the newly installed cookie: both host.admit and
+        // peer.tunn.decapsulate share one RateLimiter key, so mac2 passes both
+        // and the segmented handshake completes without cookie ping-pong.
+        let retry = client.fresh_initiation(&client_host).unwrap();
+        assert!(retry.len() > 1, "expected segmented initiation");
+        client
+            .send_initiation(&client_host, &retry, host_addr)
+            .unwrap();
+        for _ in 0..16 {
+            let h = host.recv(&mut buf).unwrap();
+            let c = client.recv(&mut buf).unwrap();
+            if client_host.is_established() {
+                break;
+            }
+            if matches!(h, Received::Timeout) && matches!(c, Received::Timeout) {
+                break;
+            }
+        }
+        assert!(
+            client_host.is_established(),
+            "segmented handshake must complete after cookie recovery under load"
+        );
     }
 }

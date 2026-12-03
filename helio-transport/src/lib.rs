@@ -13,7 +13,7 @@ pub mod bench {
     use crate::{Identity, PublicIdentity, TransportError};
 
     pub fn tunn(own: &Identity, peer: &PublicIdentity, index: u32) -> Result<Tunn, TransportError> {
-        crate::endpoint::new_tunn(own, peer, index)
+        crate::endpoint::new_tunn(own, peer, index, None)
     }
 }
 
