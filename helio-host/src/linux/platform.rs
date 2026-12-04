@@ -496,7 +496,13 @@ impl Capture {
 }
 
 /// The encoder, taking the capture's images.
-pub struct Encoder(FfmpegEncoder);
+pub struct Encoder {
+    inner: FfmpegEncoder,
+    /// The `Frame::sequence` already converted and uploaded into `inner`, so
+    /// repeat encodes of a still desktop reuse it instead of running swscale
+    /// and the VA-API upload again.
+    last_sequence: Option<u64>,
+}
 
 impl Encoder {
     pub fn submit(
@@ -505,34 +511,39 @@ impl Encoder {
         index: u64,
         force_idr: bool,
     ) -> Result<(), EncodeError> {
-        let image = Image {
+        if image.sequence != 0 && self.last_sequence == Some(image.sequence) {
+            return self.inner.submit_repeat(index, force_idr);
+        }
+        let img = Image {
             data: image.bytes(),
             width: image.width,
             height: image.height,
             stride: image.stride,
             rgb: image.order == PixelOrder::Rgbx,
         };
-        self.0.submit(&image, index, force_idr)
+        self.inner.submit(&img, index, force_idr)?;
+        self.last_sequence = (image.sequence != 0).then_some(image.sequence);
+        Ok(())
     }
 
     pub fn next(&mut self, timeout: Duration) -> Option<Result<EncodedFrame, EncodeError>> {
-        self.0.next(timeout)
+        self.inner.next(timeout)
     }
 
     pub fn in_flight(&self) -> usize {
-        self.0.in_flight()
+        self.inner.in_flight()
     }
 
     pub fn acknowledge_through(&mut self, index: u64) {
-        self.0.acknowledge_through(index)
+        self.inner.acknowledge_through(index)
     }
 
     pub fn invalidate(&mut self, first: u64, last: u64) -> bool {
-        self.0.invalidate(first, last)
+        self.inner.invalidate(first, last)
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), EncodeError> {
-        self.0.set_bitrate(bitrate_bps)
+        self.inner.set_bitrate(bitrate_bps)
     }
 }
 
@@ -554,7 +565,13 @@ pub fn open_video(params: &VideoParams) -> Result<(Capture, Encoder), String> {
         }
     };
     let enc = FfmpegEncoder::new(params.encoder).map_err(|e| e.to_string())?;
-    Ok((cap, Encoder(enc)))
+    Ok((
+        cap,
+        Encoder {
+            inner: enc,
+            last_sequence: None,
+        },
+    ))
 }
 
 /// Why the capture gave no first image, where it can tell, with the note

@@ -184,20 +184,26 @@ impl Stream {
         };
         self.next = (i + 1) % BUFFERS;
         let buf = Arc::get_mut(&mut self.buffers[i]).unwrap();
-        buf.resize(row * h as usize, 0);
-        for y in 0..h as usize {
-            buf[y * row..(y + 1) * row].copy_from_slice(&data[y * stride..y * stride + row]);
+        let total = row * h as usize;
+        buf.resize(total, 0);
+        if stride == row {
+            buf.copy_from_slice(&data[..total]);
+        } else {
+            for y in 0..h as usize {
+                buf[y * row..(y + 1) * row].copy_from_slice(&data[y * stride..y * stride + row]);
+            }
         }
         let pixels: Arc<dyn Pixels> = self.buffers[i].clone();
         let mut latest = self.shared.latest.lock();
+        latest.count += 1;
         latest.frame = Some(Frame {
             pixels,
             width: w,
             height: h,
             stride: row,
             order,
+            sequence: latest.count,
         });
-        latest.count += 1;
         drop(latest);
         self.shared.arrived.notify_all();
     }
@@ -237,7 +243,13 @@ fn run(
     };
     let _listener = stream
         .add_local_listener_with_user_data(data)
-        .state_changed(|_, _, old, new| tracing::debug!(?old, ?new, "screen cast stream"))
+        .state_changed(|_, s, old, new| {
+            tracing::debug!(?old, ?new, "screen cast stream");
+            if let pw::stream::StreamState::Error(msg) = new {
+                s.shared.latest.lock().failed = Some(msg.to_string());
+                s.shared.arrived.notify_all();
+            }
+        })
         .param_changed(|_, s, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {

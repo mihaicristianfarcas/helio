@@ -81,6 +81,7 @@ pub struct X11Capture {
     /// Where the pointer was drawn in the last image.
     drawn_at: (i16, i16),
     pointer_checked: Instant,
+    sequence: u64,
 }
 
 impl X11Capture {
@@ -149,6 +150,7 @@ impl X11Capture {
             pointer: None,
             drawn_at: (i16::MIN, i16::MIN),
             pointer_checked: Instant::now(),
+            sequence: 0,
         })
     }
 
@@ -246,12 +248,14 @@ impl X11Capture {
         if self.cursor {
             self.draw_pointer(&seg)?;
         }
+        self.sequence += 1;
         self.current = Some(Frame {
             pixels: seg,
             width: w as u32,
             height: h as u32,
             stride: w as usize * 4,
             order: PixelOrder::Bgrx,
+            sequence: self.sequence,
         });
         Ok(())
     }

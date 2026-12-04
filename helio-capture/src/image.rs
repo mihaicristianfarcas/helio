@@ -30,6 +30,9 @@ pub struct Frame {
     /// Bytes from one row to the next.
     pub stride: usize,
     pub order: PixelOrder,
+    /// Monotonic counter incremented on each captured frame, so repeat
+    /// encodes of an unchanged desktop can reuse the last converted surface.
+    pub sequence: u64,
 }
 
 impl Frame {
