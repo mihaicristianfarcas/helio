@@ -115,19 +115,28 @@ const EAGAIN: i32 = -11;
 /// differently; it is 2 in both. For a picture swscale also scales.
 const SWS_BILINEAR: i32 = 2;
 
-/// swscale's `SWS_AREA` (named as [`SWS_BILINEAR`] is), for a picture kept
-/// at its size: each 4:2:0 chroma sample is the average of the 2x2 pixels
-/// it covers, so a band needs no row of the next one, and the bands give
-/// byte for byte what one pass gives (the test
-/// `a_picture_converted_in_bands_is_the_one_converted_whole`). Looks
-/// replaceable by `SWS_BILINEAR`, is not: that one widens its filter as it
-/// halves the chroma and reads a row across each seam. Measured with
-/// FFmpeg 9.0.2's swscale on an Apple M4 Pro: in six bands of a 640x480
+/// swscale's `SWS_AREA` and `SWS_BITEXACT` (named as [`SWS_BILINEAR`] is),
+/// together for a picture kept at its size: each 4:2:0 chroma sample is the
+/// mean of the 2x2 pixels it covers, so a band needs no row of the next one,
+/// and every row is rounded alike, so the bands give byte for byte what one
+/// pass gives (the test
+/// `a_picture_converted_in_bands_is_the_one_converted_whole`). Each looks
+/// removable, is not. `SWS_BILINEAR` widens its filter as it halves the
+/// chroma and reads a row across each seam. Without `SWS_BITEXACT`, x86's
+/// swscale works the last rows of a context out in its C code, which rounds
+/// otherwise than its SIMD does. Measured with Ubuntu 24.04's FFmpeg 6.1
+/// (libswscale 7.5.100) on a Ryzen 3 5300U: in four bands of a 640x480
 /// picture of fine diagonal detail, bilinear left the two chroma rows
-/// beside every seam up to 13 levels off; at 3024x1890 on one core, area
-/// took 4.72 ms a conversion to bilinear's 5.26 ms, its chroma a mean 1.3
-/// levels from bilinear's and its luma the same.
+/// beside each seam up to 14 levels off, area alone a band's last chroma
+/// row 1 level off in places, both together nothing; one 3024x1890 BGR0 to
+/// YUV420P conversion on one core (median of 40) took 15.49 ms with
+/// bilinear, 15.29 ms with area, 15.33 ms with both, and 19.23 ms with
+/// `SWS_ACCURATE_RND` (which evens the rounding too) in place of
+/// `SWS_BITEXACT`.
 const SWS_AREA: i32 = 1 << 5;
+
+/// swscale's `SWS_BITEXACT`: see [`SWS_AREA`].
+const SWS_BITEXACT: i32 = 1 << 19;
 
 /// Divide an even height `h` into up to `max_bands` horizontal strips whose
 /// top and height are even (so 4:2:0 chroma rows never split across strips).
@@ -676,7 +685,7 @@ impl FfmpegEncoder {
                 dh as i32,
                 self.sw_format,
                 if (sw, sh) == (dw, dh) {
-                    SWS_AREA
+                    SWS_AREA | SWS_BITEXACT
                 } else {
                     SWS_BILINEAR
                 },
@@ -1079,7 +1088,8 @@ mod tests {
 
     /// Converted in bands, the picture is byte for byte what one pass over
     /// the whole of it gives: chroma rows go in pairs, no pair is split
-    /// between two bands, and [`SWS_AREA`] reads no row outside its pair.
+    /// between two bands, and [`SWS_AREA`] with `SWS_BITEXACT` reads no row
+    /// outside its pair and rounds every row alike.
     #[test]
     fn a_picture_converted_in_bands_is_the_one_converted_whole() {
         let (w, h) = (640u32, 480u32);
