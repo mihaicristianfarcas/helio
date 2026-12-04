@@ -153,6 +153,16 @@ later sessions start without asking. The screen is kept on through the
 Inhibit portal. `HELIO_HOST_CAPTURE=x11|portal` overrides the choice where the
 environment does not make it clear.
 
+Under Wayland every stream, the virtual display's and the portal's, comes
+over PipeWire, and PipeWire's session manager, WirePlumber, connects it to
+Helio Host. When it never does, the session ends after 5 s and the client
+says so: **got no picture from its desktop: PipeWire there never connected
+the screen to Helio Host** (in Helio Host's log, `PipeWire never linked the
+screen cast`). Restarting Helio Host does not help there. WirePlumber 0.4.17
+on Ubuntu 24.04 did this while it ran at 100 % of a core, because the sound
+card reported a headset jack plugged and unplugged some 400 times a second;
+restarting WirePlumber did not help while the jack did that.
+
 ### AI agents
 
 Two of the rules the host holds an agent to

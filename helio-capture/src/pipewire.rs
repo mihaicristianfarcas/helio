@@ -37,6 +37,9 @@ struct Latest {
     /// Frames delivered so far.
     count: u64,
     failed: Option<String>,
+    /// A format was agreed with the stream's producer (see
+    /// [`PipeWireCapture::linked`]).
+    format_agreed: bool,
 }
 
 struct Shared {
@@ -102,6 +105,17 @@ impl PipeWireCapture {
                 "PipeWire did not connect within 5 s".into(),
             )),
         }
+    }
+
+    /// Whether PipeWire has linked the stream to its producer: a format is
+    /// agreed only once the session manager (WirePlumber, which connects
+    /// streams) has linked the two. A stream with none after seconds is the
+    /// session manager's doing, not the desktop's: one was stuck at 100 % of
+    /// a core on Ubuntu 24.04 (WirePlumber 0.4.17) while the sound card
+    /// reported a headset jack plugged and unplugged some 400 times a
+    /// second, and mutter's virtual monitor was made but never linked.
+    pub fn linked(&self) -> bool {
+        self.shared.latest.lock().format_agreed
     }
 
     pub fn image(&self) -> Option<Frame> {
@@ -230,6 +244,7 @@ fn run(
                 return;
             }
             if s.format.parse(param).is_ok() {
+                s.shared.latest.lock().format_agreed = true;
                 tracing::info!(
                     format = ?s.format.format(),
                     width = s.format.size().width,

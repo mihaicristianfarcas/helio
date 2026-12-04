@@ -556,3 +556,18 @@ pub fn open_video(params: &VideoParams) -> Result<(Capture, Encoder), String> {
     let enc = FfmpegEncoder::new(params.encoder).map_err(|e| e.to_string())?;
     Ok((cap, Encoder(enc)))
 }
+
+/// Why the capture gave no first image, where it can tell, with the note
+/// that tells the client: a screen cast PipeWire never linked is its session
+/// manager's doing, which restarting Helio Host does not mend. The X server
+/// always answers with an image.
+pub fn why_no_image(cap: &Capture) -> Option<(&'static str, u8)> {
+    match cap {
+        Capture::PipeWire(c) if !c.linked() => Some((
+            "PipeWire never linked the screen cast to Helio Host (its session manager, \
+                WirePlumber, does)",
+            control::host_warning::SCREEN_NOT_LINKED,
+        )),
+        _ => None,
+    }
+}
