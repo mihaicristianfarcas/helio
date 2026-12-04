@@ -1072,6 +1072,7 @@ impl Render for HelioApp {
             .children(sidebar_divider)
             .children(menu)
             .children(sheet)
+            .children(helio_ui::resize_handles(window))
             .children(helio_ui::caption_buttons(window, t))
     }
 }

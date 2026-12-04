@@ -16,6 +16,8 @@
 //! snaps and maximizes the window from them, as it does from its own title
 //! bar (GPUI's `WindowControlArea`).
 
+#[cfg(target_os = "linux")]
+use gpui::MouseButton;
 use gpui::{
     div, prelude::*, px, AnyElement, CursorStyle, Div, ElementId, FontWeight, Pixels, Rgba,
     ScrollHandle, Stateful, Window, WindowControlArea,
@@ -57,9 +59,24 @@ pub fn sidebar(width: f32, t: Theme) -> Div {
 
 /// Where the window is moved from: an empty part of a strip along the top.
 /// Nothing on it may be clickable: Windows takes a press there for its own
-/// (a move, a double-click maximizing).
+/// (a move, a double-click maximizing), and Linux starts a compositor move or
+/// maximize/window menu directly (GPUI's Linux backends ignore
+/// `WindowControlArea` hit-testing).
 pub fn drag_area() -> Div {
-    div().window_control_area(WindowControlArea::Drag)
+    let strip = div().window_control_area(WindowControlArea::Drag);
+    #[cfg(target_os = "linux")]
+    let strip = strip
+        .on_mouse_down(MouseButton::Left, |e, window, _| {
+            if e.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .on_mouse_down(MouseButton::Right, |e, window, _| {
+            window.show_window_menu(e.position);
+        });
+    strip
 }
 
 /// How wide the strip a divider is dragged by is, over the line between two
@@ -102,20 +119,41 @@ pub fn divider(id: impl Into<ElementId>, edge: Edge, at: f32) -> Stateful<Div> {
 }
 
 /// The caption buttons' height, as Windows 11 draws them.
+#[cfg(any(windows, target_os = "linux"))]
 const CAPTION_HEIGHT: Pixels = px(32.0);
 /// The caption buttons' glyphs' size: Windows 11 draws Segoe Fluent Icons'
 /// at 10 pt in its own title bars.
+#[cfg(windows)]
 const CAPTION_GLYPH: f32 = 10.0;
 
-/// Windows: minimize, maximize (or restore) and close at the window's top
-/// right, over everything (sheets too: the window can always be closed).
-/// Windows' own glyphs (Segoe Fluent Icons; Segoe MDL2 Assets before Windows
-/// 11), and its own red under the close button. Windows handles the presses
-/// and the maximize button's snap layouts. Elsewhere none.
+/// Window caption buttons (minimize, maximize/restore, close) at the window's
+/// top right, over everything (sheets too: the window can always be closed).
+///
+/// - Windows: Windows' own glyphs (Segoe Fluent Icons; Segoe MDL2 Assets before
+///   Windows 11) and `WindowControlArea` so Windows handles clicks and snap
+///   layouts.
+/// - Linux with client-side decorations (`Decorations::Client`, e.g. GNOME
+///   Wayland where Mutter does not offer server-side title bars): buttons
+///   respecting the compositor's advertised `WindowControls`.
+/// - macOS and Linux with server-side decorations: none (the system draws them).
 pub fn caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
-    if !cfg!(windows) {
-        return None;
+    #[cfg(windows)]
+    {
+        return windows_caption_buttons(window, t);
     }
+    #[cfg(target_os = "linux")]
+    {
+        return linux_caption_buttons(window, t);
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (window, t);
+        None
+    }
+}
+
+#[cfg(windows)]
+fn windows_caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
     let font = if crate::glass::windows_build() >= 22000 {
         "Segoe Fluent Icons"
     } else {
@@ -184,6 +222,214 @@ pub fn caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
             ))
             .into_any_element(),
     )
+}
+
+#[cfg(target_os = "linux")]
+fn linux_caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
+    if !matches!(
+        window.window_decorations(),
+        gpui::Decorations::Client { .. }
+    ) {
+        return None;
+    }
+    let controls = window.window_controls();
+    let ink = if window.is_window_active() {
+        t.primary
+    } else {
+        t.tertiary
+    };
+    let maximized = window.is_maximized();
+    let base = |id: &'static str, close: bool| {
+        div()
+            .id(id)
+            .occlude()
+            .w(px(38.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .hover(move |s| {
+                if close {
+                    s.bg(crate::theme::hex(0xc42b1c, 1.0))
+                } else {
+                    s.bg(t.hover)
+                }
+            })
+            .active(move |s| {
+                if close {
+                    s.bg(crate::theme::hex(0xc42b1c, 0.9))
+                } else {
+                    s.bg(t.pressed)
+                }
+            })
+    };
+    let mut row = div().absolute().top_0().right_0().h(CAPTION_HEIGHT).flex();
+    if controls.minimize {
+        row = row.child(
+            base("caption-minimize", false)
+                .child(icon(IconName::Minus, 13.0, ink))
+                .on_click(|_, window, _| window.minimize_window()),
+        );
+    }
+    if controls.maximize {
+        let glyph: AnyElement = if maximized {
+            // Layered squares for restore.
+            div()
+                .relative()
+                .size(px(10.0))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .size(px(8.0))
+                        .rounded(px(1.5))
+                        .border_1()
+                        .border_color(ink),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .size(px(8.0))
+                        .rounded(px(1.5))
+                        .bg(t.background)
+                        .border_1()
+                        .border_color(ink),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .size(px(9.0))
+                .rounded(px(1.5))
+                .border_1()
+                .border_color(ink)
+                .into_any_element()
+        };
+        row = row.child(
+            base(
+                if maximized {
+                    "caption-restore"
+                } else {
+                    "caption-maximize"
+                },
+                false,
+            )
+            .child(glyph)
+            .on_click(|_, window, _| window.zoom_window()),
+        );
+    }
+    row = row.child(
+        base("caption-close", true)
+            .child(icon(IconName::Close, 13.0, ink))
+            .on_click(|_, window, _| window.remove_window()),
+    );
+    Some(row.into_any_element())
+}
+
+/// Interactive resize grips along the window's edges and corners on Linux when
+/// the compositor uses client-side decorations (`Decorations::Client`).
+pub fn resize_handles(window: &Window) -> Option<AnyElement> {
+    #[cfg(target_os = "linux")]
+    {
+        use gpui::ResizeEdge;
+
+        let gpui::Decorations::Client { tiling } = window.window_decorations() else {
+            return None;
+        };
+        if window.is_maximized() || window.is_fullscreen() {
+            return None;
+        }
+        const EDGE: f32 = 5.0;
+        const CORNER: f32 = 10.0;
+        let grip = |edge: ResizeEdge, cursor: CursorStyle| {
+            div().absolute().cursor(cursor).on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.start_window_resize(edge);
+                },
+            )
+        };
+        let mut layer = div().absolute().inset_0();
+        if !tiling.top {
+            layer = layer.child(
+                grip(ResizeEdge::Top, CursorStyle::ResizeUpDown)
+                    .top_0()
+                    .left(px(CORNER))
+                    .right(px(CORNER))
+                    .h(px(EDGE)),
+            );
+        }
+        if !tiling.bottom {
+            layer = layer.child(
+                grip(ResizeEdge::Bottom, CursorStyle::ResizeUpDown)
+                    .bottom_0()
+                    .left(px(CORNER))
+                    .right(px(CORNER))
+                    .h(px(EDGE)),
+            );
+        }
+        if !tiling.left {
+            layer = layer.child(
+                grip(ResizeEdge::Left, CursorStyle::ResizeLeftRight)
+                    .left_0()
+                    .top(px(CORNER))
+                    .bottom(px(CORNER))
+                    .w(px(EDGE)),
+            );
+        }
+        if !tiling.right {
+            layer = layer.child(
+                grip(ResizeEdge::Right, CursorStyle::ResizeLeftRight)
+                    .right_0()
+                    .top(px(CORNER))
+                    .bottom(px(CORNER))
+                    .w(px(EDGE)),
+            );
+        }
+        if !tiling.top && !tiling.left {
+            layer = layer.child(
+                grip(ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight)
+                    .top_0()
+                    .left_0()
+                    .size(px(CORNER)),
+            );
+        }
+        if !tiling.top && !tiling.right {
+            layer = layer.child(
+                grip(ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft)
+                    .top_0()
+                    .right_0()
+                    .size(px(CORNER)),
+            );
+        }
+        if !tiling.bottom && !tiling.left {
+            layer = layer.child(
+                grip(ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft)
+                    .bottom_0()
+                    .left_0()
+                    .size(px(CORNER)),
+            );
+        }
+        if !tiling.bottom && !tiling.right {
+            layer = layer.child(
+                grip(ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight)
+                    .bottom_0()
+                    .right_0()
+                    .size(px(CORNER)),
+            );
+        }
+        Some(layer.into_any_element())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        None
+    }
 }
 
 /// The sidebar's rows, the glass pill behind the one `selected` (its index

@@ -31,7 +31,7 @@ use gpui::{
 
 pub use chrome::{
     caption_buttons, divider, drag_area, nav_count, nav_dot, nav_list, nav_row, page, page_strip,
-    sidebar, sidebar_foot, sidebar_header, DividerDrag, Edge,
+    resize_handles, sidebar, sidebar_foot, sidebar_header, DividerDrag, Edge,
 };
 pub use controls::*;
 pub use focus::{
