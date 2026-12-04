@@ -65,7 +65,7 @@ impl State {
     }
 
     fn send(&self, event: TrayEvent) {
-        let _ = self.events.unbounded_send(event);
+        let _ = self.events.unbounded_send(event.into());
     }
 
     /// The menu, at the icon, until something is chosen or it is dismissed.

@@ -39,7 +39,7 @@ define_class!(
             let _ = self
                 .ivars()
                 .events
-                .unbounded_send(TrayEvent::Item(item.tag() as u32));
+                .unbounded_send(TrayEvent::Item(item.tag() as u32).into());
         }
     }
 );

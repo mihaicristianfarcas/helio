@@ -287,7 +287,7 @@ pub fn set_window_visible(window: &Window, visible: bool) {
         },
         _ => {
             if visible {
-                window.activate_window();
+                crate::desktop::bring_to_front(window);
             } else {
                 window.minimize_window();
             }

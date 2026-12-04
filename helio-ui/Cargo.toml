@@ -42,6 +42,11 @@ ksni = { version = "0.3", default-features = false, features = ["async-io", "blo
 # The tray icon's pixels, from the app's own PNG icons.
 png = "0.18"
 wayland-client = "0.31"
+# A window brought to the front with the tray panel's activation token, on
+# GPUI's own Wayland connection (desktop.rs): a guest backend over its
+# libwayland display, and xdg-activation. GPUI's versions and features.
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [

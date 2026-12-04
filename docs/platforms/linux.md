@@ -46,7 +46,11 @@ line of its standard output. That process is `helio_client::linux`:
   bus (`helio-ui/src/tray/linux.rs`, through the `ksni` crate): KDE Plasma
   shows it, as do XFCE's, Cinnamon's and MATE's panels, and GNOME's top bar
   only with the AppIndicator extension, which Ubuntu turns on. A left click
-  opens the window on KDE and the menu on GNOME. The picture is the app's
+  opens the window on KDE; on GNOME it opens the menu, and a double click
+  the window. The window comes to the front, a minimized one included,
+  with the activation token the panel hands over with the click (GNOME's
+  extension does; without one, GNOME shows "Helio is ready" instead of the
+  window). The picture is the app's
   own icon in colour, which reads on a dark panel and a light one. While a
   panel shows it, closing the window leaves Helio behind the icon, as on
   Windows; without one (GNOME without the extension), closing the window
