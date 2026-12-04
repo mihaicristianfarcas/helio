@@ -128,6 +128,7 @@ process runs:
 |---|---|
 | `helio-net` | Receive → reassemble → frame gate → decode; control; timers (`helio_client::stream::net`) |
 | `helio-input` | Batch and send input, with redundancy (`helio_client::input`) |
+| `helio-audio` | Open the audio output, then put the host's audio in order, decode it and feed the output (`helio_audio::player`); opening it here leaves `helio-net` reading the stream while a sound system that does not answer keeps it waiting |
 | `helio-render` / `helio-decode` / window | The platform's presentation |
 
 ## A frame, from the host's screen to the client's
