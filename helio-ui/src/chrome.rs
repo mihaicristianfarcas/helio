@@ -18,9 +18,11 @@
 
 #[cfg(target_os = "linux")]
 use gpui::MouseButton;
+#[cfg(any(windows, target_os = "linux"))]
+use gpui::Pixels;
 use gpui::{
-    div, prelude::*, px, AnyElement, CursorStyle, Div, ElementId, FontWeight, Pixels, Rgba,
-    ScrollHandle, Stateful, Window, WindowControlArea,
+    div, prelude::*, px, AnyElement, CursorStyle, Div, ElementId, FontWeight, Rgba, ScrollHandle,
+    Stateful, Window, WindowControlArea,
 };
 
 use crate::controls::dot;
@@ -138,18 +140,15 @@ const CAPTION_GLYPH: f32 = 10.0;
 /// - macOS and Linux with server-side decorations: none (the system draws them).
 pub fn caption_buttons(window: &Window, t: Theme) -> Option<AnyElement> {
     #[cfg(windows)]
-    {
-        return windows_caption_buttons(window, t);
-    }
+    let buttons = windows_caption_buttons(window, t);
     #[cfg(target_os = "linux")]
-    {
-        return linux_caption_buttons(window, t);
-    }
+    let buttons = linux_caption_buttons(window, t);
     #[cfg(not(any(windows, target_os = "linux")))]
-    {
+    let buttons = {
         let _ = (window, t);
         None
-    }
+    };
+    buttons
 }
 
 #[cfg(windows)]
