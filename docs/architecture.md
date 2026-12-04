@@ -118,6 +118,7 @@ process runs:
 | main (`serve`) | Receives every datagram: control and input dispatched at once, session requests handed to the session thread |
 | `session` | The session lifecycle (`helio-host/src/session.rs`): negotiate, set up the display, start the pipelines, ack, watch the client, tear down |
 | `video-encode` | Capture → colour conversion → encode, at the negotiated rate (`helio-host/src/video.rs`, `helio-host/src/unix/video.rs`) |
+| `sws-1` … `sws-5` (Linux) | The bands of one colour conversion at the stream's own size, beside `video-encode`, which converts the first band and waits for the rest (`helio-encode/src/ffmpeg.rs`) |
 | `video-send` | Packetize with FEC and pace onto the tunnel (`helio-host/src/sender.rs`) |
 | `audio` | Capture → Opus → send, with parity |
 | `pairing`, `api`, `presence` | PIN pairing, the API on localhost, the internet path |
@@ -149,7 +150,11 @@ process runs:
 3. **Colour conversion** on Windows: BGRA → NV12 in D3D11 shaders,
    BT.709 limited range, chroma sited left, the colour description written
    into the stream (`helio-encode/src/convert.rs`). For HDR, the FP16
-   desktop → BT.2020 PQ in P010; for 4:4:4, packed AYUV.
+   desktop → BT.2020 PQ in P010; for 4:4:4, packed AYUV. On Linux,
+   swscale on the CPU (BT.709 limited range), in up to six bands of rows
+   at once at the stream's own size; a picture the capture has not changed
+   is not converted (or uploaded to VA-API) again, the last one is encoded
+   anew.
 4. **Encode**, configured as Sunshine configures NVENC: CBR with a
    single-frame VBV, no B-frames, an endless GOP, a few reference frames so
    a loss can be repaired by reference invalidation instead of a keyframe.

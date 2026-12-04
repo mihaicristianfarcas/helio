@@ -185,7 +185,9 @@ pairings and settings stay in the data folder either way.
 ## This computer
 
 With hosting on, Helio's **This computer** pages and **Settings → Hosting**
-are where you see and end the session, pair and unpair devices, set what
+are where you see and end the session (**End Session** on **Overview** ends
+it as the client's own Ctrl+Alt+Shift+Q does: the client closes the stream
+and does not start another), pair and unpair devices, set what
 each may do, change the host's settings and read its log. They talk to the
 host through its API, which answers this computer only: nothing on the
 network can. They use the token the host writes for its own user: on
