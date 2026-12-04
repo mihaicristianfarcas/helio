@@ -33,7 +33,8 @@ use crate::{Codec, EncodeError, EncodedFrame, EncoderConfig, FrameKind};
 /// Maximum parallel bands for 1:1 RGB→YUV conversion. Measured at 3024×1890
 /// BGR0→NV12 on an 8-thread Ryzen 3 5300U, single-threaded `sws_scale` took
 /// 16.0 ms/frame (capping VA-API HEVC to ~25–29 fps); splitting into even-row
-/// bands removes that CPU bottleneck while keeping exact BT.709 output.
+/// bands removes that CPU bottleneck, and the bands give the picture one
+/// pass would (see [`SWS_AREA`]).
 const MAX_SWS_BANDS: usize = 6;
 /// Minimum height before splitting conversion across worker threads.
 const MIN_PARALLEL_HEIGHT: u32 = 480;
@@ -111,8 +112,22 @@ const EAGAIN: i32 = -11;
 
 /// swscale's `SWS_BILINEAR`: a `#define` up to FFmpeg 7, a member of `enum
 /// SwsFlags` from FFmpeg 8 (Ubuntu 26.04's), so the bindings name it
-/// differently; it is 2 in both.
+/// differently; it is 2 in both. For a picture swscale also scales.
 const SWS_BILINEAR: i32 = 2;
+
+/// swscale's `SWS_AREA` (named as [`SWS_BILINEAR`] is), for a picture kept
+/// at its size: each 4:2:0 chroma sample is the average of the 2x2 pixels
+/// it covers, so a band needs no row of the next one, and the bands give
+/// byte for byte what one pass gives (the test
+/// `a_picture_converted_in_bands_is_the_one_converted_whole`). Looks
+/// replaceable by `SWS_BILINEAR`, is not: that one widens its filter as it
+/// halves the chroma and reads a row across each seam. Measured with
+/// FFmpeg 9.0.2's swscale on an Apple M4 Pro: in six bands of a 640x480
+/// picture of fine diagonal detail, bilinear left the two chroma rows
+/// beside every seam up to 13 levels off; at 3024x1890 on one core, area
+/// took 4.72 ms a conversion to bilinear's 5.26 ms, its chroma a mean 1.3
+/// levels from bilinear's and its luma the same.
+const SWS_AREA: i32 = 1 << 5;
 
 /// Divide an even height `h` into up to `max_bands` horizontal strips whose
 /// top and height are even (so 4:2:0 chroma rows never split across strips).
@@ -660,7 +675,11 @@ impl FfmpegEncoder {
                 dw as i32,
                 dh as i32,
                 self.sw_format,
-                SWS_BILINEAR,
+                if (sw, sh) == (dw, dh) {
+                    SWS_AREA
+                } else {
+                    SWS_BILINEAR
+                },
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null(),
@@ -1059,8 +1078,8 @@ mod tests {
     }
 
     /// Converted in bands, the picture is byte for byte what one pass over
-    /// the whole of it gives: chroma rows go in pairs, and no pair is split
-    /// between two bands.
+    /// the whole of it gives: chroma rows go in pairs, no pair is split
+    /// between two bands, and [`SWS_AREA`] reads no row outside its pair.
     #[test]
     fn a_picture_converted_in_bands_is_the_one_converted_whole() {
         let (w, h) = (640u32, 480u32);
