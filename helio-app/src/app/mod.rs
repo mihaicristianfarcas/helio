@@ -146,7 +146,12 @@ pub fn open(show: Show, cx: &mut App) {
             Show::Updates => app.show_updates(false, cx),
         }
         helio_ui::set_window_visible(window, true);
-        window.activate_window();
+        // On Linux set_window_visible brings the window to the front itself,
+        // with the tray panel's activation token when it gave one: a second
+        // request, without it, would follow and be refused.
+        if !cfg!(target_os = "linux") {
+            window.activate_window();
+        }
         cx.activate(true);
     });
 }

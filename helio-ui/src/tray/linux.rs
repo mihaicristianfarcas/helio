@@ -20,7 +20,11 @@
 //! must not stay behind it.
 //!
 //! A left click is `Activate` where the panel sends it (KDE); GNOME's
-//! extension opens the menu instead.
+//! extension opens the menu on a click and sends `Activate` on a double
+//! click. Before either, and before a menu item's click, the panel may hand
+//! over an activation token (`ProvideXdgActivationToken`; GNOME's extension
+//! does): it goes with the event, for the window to come forward with (see
+//! `crate::desktop::bring_to_front`).
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +33,7 @@ use std::sync::Arc;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{MenuItem, StandardItem};
 
-use super::{Events, TrayEvent, TrayImage, TrayItem};
+use super::{Delivered, Events, TrayEvent, TrayImage, TrayItem};
 
 /// What the service thread reads to answer the panel.
 struct Item {
@@ -70,7 +74,7 @@ impl ksni::Tray for Item {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.events.unbounded_send(TrayEvent::Activate);
+        send(&self.events, TrayEvent::Activate);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -91,6 +95,14 @@ impl ksni::Tray for Item {
     }
 }
 
+/// Queue what the user did, with the activation token the panel gave for
+/// it: ksni has it only inside the callback the click arrived in.
+fn send(events: &Events, event: TrayEvent) {
+    let token = ksni::current_xdg_activation_token();
+    tracing::debug!(with_token = token.is_some(), "tray click");
+    let _ = events.unbounded_send(Delivered { event, token });
+}
+
 /// A line of the menu as the D-Bus menu describes it.
 fn menu_item(item: &TrayItem) -> MenuItem<Item> {
     match item {
@@ -106,7 +118,7 @@ fn menu_item(item: &TrayItem) -> MenuItem<Item> {
             StandardItem {
                 label: literal(title),
                 activate: Box::new(move |item: &mut Item| {
-                    let _ = item.events.unbounded_send(TrayEvent::Item(id));
+                    send(&item.events, TrayEvent::Item(id));
                 }),
                 ..Default::default()
             }

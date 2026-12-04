@@ -66,9 +66,25 @@ pub struct TrayImage {
     pub icon_pngs: &'static [&'static [u8]],
 }
 
+/// What a platform's callback leaves: what the user did, and the
+/// activation token the panel gave with it (Linux under Wayland, see
+/// [`crate::desktop::bring_to_front`]; `None` elsewhere).
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+struct Delivered {
+    event: TrayEvent,
+    token: Option<String>,
+}
+
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+impl From<TrayEvent> for Delivered {
+    fn from(event: TrayEvent) -> Delivered {
+        Delivered { event, token: None }
+    }
+}
+
 /// Where the platform's callbacks leave what the user did.
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-type Events = futures::channel::mpsc::UnboundedSender<TrayEvent>;
+type Events = futures::channel::mpsc::UnboundedSender<Delivered>;
 
 /// The icon, for as long as this lives.
 pub struct Tray {
@@ -99,7 +115,7 @@ impl Tray {
         mut on_event: impl FnMut(TrayEvent, &mut App) + 'static,
     ) -> Option<Tray> {
         use futures::StreamExt;
-        let (events, mut taken) = futures::channel::mpsc::unbounded::<TrayEvent>();
+        let (events, mut taken) = futures::channel::mpsc::unbounded::<Delivered>();
         #[cfg(target_os = "macos")]
         let inner = mac::Tray::new(app_id, tooltip, image, events)?;
         #[cfg(windows)]
@@ -114,8 +130,19 @@ impl Tray {
         // GPUI may be in the middle of something: what the user did is
         // queued, and handled from GPUI's own loop.
         cx.spawn(async move |cx| {
-            while let Some(event) = taken.next().await {
-                cx.update(|cx| on_event(event, cx));
+            while let Some(Delivered { event, token }) = taken.next().await {
+                cx.update(|cx| {
+                    // The token is the window's to use while this event is
+                    // handled, and no longer: one that brought no window
+                    // forward (Quit, Report a Bug…) is not left for later.
+                    #[cfg(target_os = "linux")]
+                    crate::desktop::lend_activation_token(token);
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = token;
+                    on_event(event, cx);
+                    #[cfg(target_os = "linux")]
+                    crate::desktop::lend_activation_token(None);
+                });
             }
         })
         .detach();
