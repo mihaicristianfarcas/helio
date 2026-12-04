@@ -177,7 +177,12 @@ impl SwsPool {
             Condvar::new(),
         ));
         let mut workers = Vec::with_capacity(worker_count);
-        for idx in 0..worker_count {
+        for _ in 0..worker_count {
+            // A worker's task is the one at its place among the workers that
+            // started: with the loop's count, a thread that failed to start
+            // would leave its band to nobody, and `run` hands out only as
+            // many tasks as there are workers.
+            let idx = workers.len();
             let shared = shared.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("sws-{}", idx + 1))
@@ -1021,6 +1026,103 @@ mod tests {
         let rep = e.next(Duration::ZERO).unwrap().unwrap();
         assert_eq!(rep.index, 1);
         assert_eq!(rep.kind, FrameKind::P);
+    }
+
+    /// The frame's planes, row by row, without the padding at each row's end.
+    ///
+    /// # Safety
+    /// `e.frame` holds a picture of `w`×`h` in `e.sw_format`.
+    unsafe fn planes(e: &FfmpegEncoder, w: u32, h: u32) -> Vec<Vec<u8>> {
+        let (w, h) = (w as usize, h as usize);
+        // SAFETY: the caller's; each row read is within the plane's lines.
+        unsafe {
+            let f = &*e.frame;
+            let nv12 = e.sw_format == ff::AVPixelFormat::AV_PIX_FMT_NV12;
+            let full = e.sw_format == ff::AVPixelFormat::AV_PIX_FMT_YUV444P;
+            let mut out = Vec::new();
+            for p in 0..if nv12 { 2 } else { 3 } {
+                let (rows, bytes) = match p {
+                    0 => (h, w),
+                    _ if full => (h, w),
+                    _ if nv12 => (h / 2, w),
+                    _ => (h / 2, w / 2),
+                };
+                let mut plane = Vec::with_capacity(rows * bytes);
+                for y in 0..rows {
+                    let row = f.data[p].add(y * f.linesize[p] as usize);
+                    plane.extend_from_slice(std::slice::from_raw_parts(row, bytes));
+                }
+                out.push(plane);
+            }
+            out
+        }
+    }
+
+    /// Converted in bands, the picture is byte for byte what one pass over
+    /// the whole of it gives: chroma rows go in pairs, and no pair is split
+    /// between two bands.
+    #[test]
+    fn a_picture_converted_in_bands_is_the_one_converted_whole() {
+        let (w, h) = (640u32, 480u32);
+        let config = EncoderConfig {
+            codec: Codec::H264,
+            width: w,
+            height: h,
+            fps_mhz: 60_000,
+            bitrate_bps: 4_000_000,
+            preset: 1,
+            two_pass: false,
+            slices: 1,
+            hdr: false,
+            yuv444: false,
+        };
+        let Ok(mut e) = FfmpegEncoder::with(Backend::Software, config) else {
+            eprintln!("no libx264 here; skipped");
+            return;
+        };
+        // Detail in every direction, so a seam that changed a row would show.
+        let px: Vec<u8> = (0..(w * h) as usize)
+            .flat_map(|p| {
+                let (x, y) = (p % w as usize, p / w as usize);
+                [(x * 3 + y * 5) as u8, (x ^ y) as u8, (y * 7) as u8, 0]
+            })
+            .collect();
+        let image = Image {
+            data: &px,
+            width: w,
+            height: h,
+            stride: w as usize * 4,
+            rgb: false,
+        };
+        // SAFETY: the frame was allocated for w×h; `px` outlives every call.
+        unsafe {
+            e.convert(&image).unwrap();
+            if e.sws_bands.len() < 2 {
+                eprintln!("one core: nothing converted in bands; skipped");
+                return;
+            }
+            let banded = planes(&e, w, h);
+            let whole = e.make_sws(w, h, w, h, false).unwrap();
+            let f = &*e.frame;
+            run_band(BandTask {
+                sws: whole as usize,
+                src: px.as_ptr() as usize,
+                src_stride: (w * 4) as i32,
+                dst: [
+                    f.data[0] as usize,
+                    f.data[1] as usize,
+                    f.data[2] as usize,
+                    f.data[3] as usize,
+                ],
+                dst_strides: [f.linesize[0], f.linesize[1], f.linesize[2], f.linesize[3]],
+                height: h as i32,
+            });
+            ff::sws_freeContext(whole);
+            assert!(
+                planes(&e, w, h) == banded,
+                "a band's seam changed the picture"
+            );
+        }
     }
 
     /// x264 encodes 4:4:4 for a client that asks (High 4:4:4 Predictive).
