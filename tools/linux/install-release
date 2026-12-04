@@ -20,7 +20,9 @@
 #   is also how Helio's own update installs (helio-update/src/install/linux.rs).
 #
 #   ./install.sh                # from the unpacked archive
-#   ./install.sh --uninstall    # hosting off first, then all of the above
+#   ./install.sh --uninstall    # hosting off first, then all of the above,
+#                               # and the app's entry in ~/.config/autostart
+#                               # (Settings > General > Open at login)
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BIN=${XDG_BIN_HOME:-$HOME/.local/bin}
@@ -54,7 +56,7 @@ if [[ ${1:-} == --uninstall ]]; then
     fi
     rm -f "$UNITS/helio-host.service" "$BIN/helio-host" "$BIN/helio-app" \
         "$DATA/applications/$ID.desktop" "$DATA/applications/$ID.host.desktop" \
-        "$DATA"/icons/hicolor/*/apps/"$ID".{png,svg}
+        "$DATA"/icons/hicolor/*/apps/"$ID".{png,svg} "$CONFIG/autostart/$ID.desktop"
     systemctl --user daemon-reload 2>/dev/null || true
     refresh_launcher
     echo "uninstalled; your hosts, pairings and settings stay in $CONFIG/helio and $CONFIG/helio-host"

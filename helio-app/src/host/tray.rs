@@ -1,11 +1,13 @@
-//! The icon in the menu bar (a Mac) or the taskbar's notification area
-//! (Windows) while hosting is on: its menu says what the host is doing,
-//! opens the window and reports a bug (the Help menu's action, so the form
-//! opens filled in as it does from there); a device asking to pair is
-//! announced with a notification. With the icon there, closing the window leaves the app
-//! running behind it; hosting off, the icon goes, and closing the window
-//! quits the app as before. Where there is no tray (Linux), none of this
-//! exists.
+//! The icon in the menu bar (a Mac), the taskbar's notification area
+//! (Windows) or the panel's system tray (Linux) while hosting is on: its
+//! menu says what the host is doing, opens the window and reports a bug
+//! (the Help menu's action, so the form opens filled in as it does from
+//! there); a device asking to pair is announced with a notification. With
+//! the icon there, closing the window leaves the app running behind it;
+//! hosting off, the icon goes, and closing the window quits the app as
+//! before. So does a Linux desktop whose panel shows no tray icons (GNOME
+//! without the AppIndicator extension): with nothing to come back by, the
+//! app does not stay.
 //!
 //! Quitting from the menu quits this app, not the host: the host is a
 //! service (or a LaunchAgent, or a user unit) of its own and keeps running.
@@ -125,10 +127,11 @@ fn title_case(text: &str) -> String {
 
 impl HostIcon {
     /// Whether the app outlives its window (there is an icon to come back
-    /// by).
+    /// by, and something shows it).
     pub fn shown(cx: &App) -> bool {
         cx.try_global::<HostIcon>()
-            .is_some_and(|b| b.tray.is_some())
+            .and_then(|b| b.tray.as_ref())
+            .is_some_and(Tray::visible)
     }
 
     /// The icon's menu as it is now, a line each (checks).
@@ -178,6 +181,22 @@ impl HostIcon {
                 TrayImage {
                     template_png: include_bytes!("../../assets/tray.png"),
                     template_png_2x: include_bytes!("../../assets/tray@2x.png"),
+                    // A panel's icons are 16 to 24 points, at one to two
+                    // pixels to the point; it scales the nearest.
+                    icon_pngs: &[
+                        include_bytes!(
+                            "../../assets/hicolor/16x16/apps/dev.mihaicristian.helio.png"
+                        ),
+                        include_bytes!(
+                            "../../assets/hicolor/24x24/apps/dev.mihaicristian.helio.png"
+                        ),
+                        include_bytes!(
+                            "../../assets/hicolor/32x32/apps/dev.mihaicristian.helio.png"
+                        ),
+                        include_bytes!(
+                            "../../assets/hicolor/48x48/apps/dev.mihaicristian.helio.png"
+                        ),
+                    ],
                 },
                 cx,
                 HostIcon::on_tray,

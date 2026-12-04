@@ -36,12 +36,22 @@ line of its standard output. That process is `helio_client::linux`:
   compositing with OpenGL); elsewhere, KWin drawing without a GPU
   included, the window is opaque, in the same colours
   ([../ui.md](../ui.md#the-glass-on-each-system)).
-- **No tray icon for hosting.** There is no one tray on Linux (the
-  StatusNotifier protocol needs a D-Bus service and a menu protocol of its
-  own, and GNOME shows it only with an extension), so with hosting on Helio
-  is still an ordinary app: closing it quits, and the host runs on as its
-  user unit. The hosting switch runs `helio-host enable` (`systemctl --user`),
-  as `helio host enable` does, which asks for nothing.
+- **The icon while hosting.** With hosting on, Helio's icon is in the
+  panel's system tray, as a StatusNotifierItem with its menu on the session
+  bus (`helio-ui/src/tray/linux.rs`, through the `ksni` crate): KDE Plasma
+  shows it, as do XFCE's, Cinnamon's and MATE's panels, and GNOME's top bar
+  only with the AppIndicator extension, which Ubuntu turns on. A left click
+  opens the window on KDE and the menu on GNOME. The picture is the app's
+  own icon in colour, which reads on a dark panel and a light one. While a
+  panel shows it, closing the window leaves Helio behind the icon, as on
+  Windows; without one (GNOME without the extension), closing the window
+  quits, and the host runs on as its user unit. **Open at login** writes
+  `~/.config/autostart/dev.mihaicristian.helio.desktop`, which starts Helio
+  as its icon only (`--background`); a desktop starts its login items
+  before its panel (on Ubuntu 24.04 the tray came up about 6 s later), so
+  Helio waits up to 30 s for one, and quits if none comes. The hosting
+  switch runs `helio-host enable` (`systemctl --user`), as `helio host
+  enable` does, which asks for nothing.
 - **`helio` in a terminal.** **Settings → General → Command line** links
   `~/.local/bin/helio` to the app's program, which most distributions put
   on the `PATH` (Fedora's `~/.bashrc`, Ubuntu's `~/.profile`); a `helio`

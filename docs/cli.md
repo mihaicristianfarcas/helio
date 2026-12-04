@@ -212,7 +212,8 @@ run started by Helio (after them `connect` is refused too), and
   the app.
 - `Helio --background` (`helio-app --background`) starts the app as its icon
   only, without the window, when hosting is on, and quits when it is off:
-  what Open at login does.
+  what Open at login does. On Linux it also quits when no panel shows the
+  icon within 30 s (a desktop starts its login items before its panel).
 - Starting the app while it runs shows the copy that runs, and adds none
   (one copy per data folder: a `HELIO_DATA_DIR` elsewhere is another app).
 

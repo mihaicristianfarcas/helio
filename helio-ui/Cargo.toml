@@ -36,6 +36,11 @@ objc2-foundation = { version = "0.3", features = ["std", "NSString", "NSData", "
 objc2-app-kit = { version = "0.3", features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSEvent", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSMenu", "NSMenuItem", "NSImage", "NSImageRep", "NSBitmapImageRep"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The tray icon (StatusNotifierItem and its D-Bus menu, tray/linux.rs), on the
+# zbus and async-io executor GPUI's Linux backend already runs.
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# The tray icon's pixels, from the app's own PNG icons.
+png = "0.18"
 wayland-client = "0.31"
 
 [target.'cfg(windows)'.dependencies]

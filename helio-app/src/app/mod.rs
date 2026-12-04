@@ -169,9 +169,18 @@ pub fn update_news(cx: &mut App) {
     }
 }
 
+/// How long an app started at login with hosting on waits for something to
+/// show its icon before it quits. A Linux desktop starts the login items
+/// before its panel: on Ubuntu 24.04 (GNOME 46) the shell's extensions,
+/// the tray among them, came up about 6 s after the login items started,
+/// on a Ryzen 3 5300U laptop. Five times that leaves room for a slower
+/// sign-in.
+const PANEL_GRACE: Duration = Duration::from_secs(30);
+
 /// Started at login (`--background`): with hosting on, only the host's
 /// icon, in the menu bar (no Dock tile until the window opens); off, there
-/// is nothing to show and the app quits.
+/// is nothing to show and the app quits. So does an app whose icon nothing
+/// shows by [`PANEL_GRACE`] (a Linux desktop without a tray).
 pub fn stay_in_background(hosting: Entity<Hosting>, cx: &mut App) {
     helio_ui::desktop::hide_from_dock();
     // Hosting's first answer decides; later ones change nothing here.
@@ -185,6 +194,21 @@ pub fn stay_in_background(hosting: Entity<Hosting>, cx: &mut App) {
         if !state.enabled() && cx.windows().is_empty() {
             tracing::info!("started in the background with hosting off: quitting");
             cx.quit();
+        } else if state.enabled() && !crate::host::tray::HostIcon::shown(cx) {
+            // One look, at the deadline: the panel registers the icon
+            // whenever it comes up, and only its absence then matters.
+            cx.spawn(async |cx| {
+                cx.background_executor().timer(PANEL_GRACE).await;
+                cx.update(|cx| {
+                    if !crate::host::tray::HostIcon::shown(cx) && cx.windows().is_empty() {
+                        tracing::info!(
+                            "started in the background, and nothing shows the icon: quitting"
+                        );
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
         }
     };
     decide(&hosting, cx);

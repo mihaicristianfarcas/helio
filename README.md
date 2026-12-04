@@ -65,8 +65,8 @@ switch, off until you turn it on) it lets them play this one, through
    the PIN it shows into the host's Helio (**This computer → Devices**).
 3. Click the host again to stream. Ctrl+Alt+Shift+Q ends the stream
    ([usage](docs/usage.md)). While hosting is on, Helio's icon in the menu
-   bar or the taskbar's notification area says what the host is doing;
-   Helio says when there is an update.
+   bar, the taskbar's notification area or a Linux panel's system tray says
+   what the host is doing; Helio says when there is an update.
 
 ## Status
 
