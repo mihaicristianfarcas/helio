@@ -232,8 +232,8 @@ An agent reads its servers when a session starts, so start a new one. By
 hand, in any agent:
 
 ```sh
-claude mcp add --scope user Helio -- /Applications/Helio.app/Contents/MacOS/Helio mcp
-codex mcp add Helio -- /Applications/Helio.app/Contents/MacOS/Helio mcp
+claude mcp add --scope user helio -- /Applications/Helio.app/Contents/MacOS/Helio mcp
+codex mcp add helio -- /Applications/Helio.app/Contents/MacOS/Helio mcp
 # elsewhere: {"mcpServers": {"helio": {"command": "…/Helio", "args": ["mcp"]}}}
 ```
 
