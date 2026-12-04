@@ -1,8 +1,8 @@
 //! `helio`: the command line. Streaming and pairing with the client's own
 //! code, the app's (`helio stream` opens a window of the platform's own,
 //! not the app's), and this computer as a host (`helio host`, `host`).
-//! `helio --help` lists every command (`help`), and docs/cli.md says more
-//! of each. In a terminal it is in colour, its lists in columns; piped, it
+//! `helio --help` lists every command (`help`), `helio --version` which
+//! build this is, and docs/cli.md says more of each. In a terminal it is in colour, its lists in columns; piped, it
 //! is plain text, as programs read it (`style`).
 //!
 //! A library, with the `helio` bin a line over it, so that the app can be
@@ -50,6 +50,10 @@ pub fn main(args: &[String]) -> ExitCode {
             print!("{}", help::text(host, style::colour(To::Out)));
             ExitCode::SUCCESS
         }
+        Command::Version => {
+            println!("{}", version_line(&helio_update::Build::this()));
+            ExitCode::SUCCESS
+        }
         Command::Identity => identity(&dir),
         Command::Discover => discover(&dir),
         Command::Pair { address } => pair(&dir, &address),
@@ -74,6 +78,17 @@ pub fn main(args: &[String]) -> ExitCode {
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         Command::Stream { .. } => fail("streams need macOS, Windows or Linux"),
         Command::Host(command) => host::run(command),
+    }
+}
+
+/// `helio --version`: "helio 0.10.0 (de7b8b9)". The commit is there for a
+/// release too, unlike the app's `Build::describe`: two builds of one
+/// version (a test build of main, the release) tell apart only by it. A
+/// build from an archive has none, and says the version alone.
+fn version_line(build: &helio_update::Build) -> String {
+    match build.short_commit() {
+        "" => format!("helio {}", build.version),
+        commit => format!("helio {} ({commit})", build.version),
     }
 }
 
@@ -293,5 +308,34 @@ fn wake(dir: &Path, name: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build(commit: &'static str, release: bool) -> helio_update::Build {
+        helio_update::Build {
+            version: "0.10.0",
+            commit,
+            release,
+            release_key: "",
+        }
+    }
+
+    #[test]
+    fn the_version_names_the_commit_for_a_release_too() {
+        let commit = "de7b8b9b3a6fcf930ddd5fef543a4908e9bbc86f";
+        assert_eq!(version_line(&build(commit, true)), "helio 0.10.0 (de7b8b9)");
+        assert_eq!(
+            version_line(&build(commit, false)),
+            "helio 0.10.0 (de7b8b9)"
+        );
+    }
+
+    #[test]
+    fn a_build_from_an_archive_says_its_version_alone() {
+        assert_eq!(version_line(&build("", true)), "helio 0.10.0");
     }
 }

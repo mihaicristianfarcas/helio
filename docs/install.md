@@ -15,7 +15,7 @@ everywhere it builds from this repository with Rust.
 
 Helio needs macOS 14 or later (Apple silicon or Intel), or 64-bit
 Windows 10 or 11; on Linux, see [Helio on Linux](#on-linux). It has been
-tested on macOS 26 on Apple silicon and on Windows 11 25H2. macOS 14 and
+tested on macOS 26 and 27 on Apple silicon and on Windows 11 25H2. macOS 14 and
 15, Intel Macs and Windows 10 are not verified yet
 ([verification.md](verification.md#what-is-and-isnt-verified)).
 
