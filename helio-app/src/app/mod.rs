@@ -409,17 +409,15 @@ impl HelioApp {
             (Some(link), None) => {
                 let hosting = self.hosting.clone();
                 let host = cx.new(|cx| HostPages::new(link, hosting, window, cx));
-                cx.observe(&host, |this, host, cx| {
+                cx.observe_in(&host, window, |this, host, window, cx| {
                     // The host's own id, for the Hosts list to leave out.
-                    let own = host
-                        .read(cx)
-                        .snapshot()
-                        .status
-                        .as_ref()
-                        .map(|s| s.id.clone());
+                    let status = host.read(cx).snapshot().status.as_ref();
+                    let own = status.map(|s| s.id.clone());
+                    let streaming = status.is_some_and(|s| s.session.is_some());
                     if this.model.set_own(own) {
                         this.model.rebuild();
                     }
+                    this.host_session_changed(streaming, window, cx);
                     cx.notify();
                 })
                 .detach();
@@ -433,6 +431,7 @@ impl HelioApp {
                 // never one to play from here, and it goes on announcing
                 // itself for a moment after hosting goes off.
                 self.host = None;
+                self.host_session_changed(false, window, cx);
                 if matches!(self.page, Page::Host(_)) {
                     self.page = Page::Hosting;
                 }
