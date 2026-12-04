@@ -31,6 +31,11 @@ line of its standard output. That process is `helio_client::linux`:
   and an icon, named after the window's app id (`dev.mihaicristian.helio`), so
   the dock and the task switcher show it under its own icon, under Wayland
   and X11.
+- **The window's buttons.** Under GNOME's Wayland session, where mutter
+  draws no title bar for the app, Helio draws minimize, maximize and close
+  itself and resizes from its edges; elsewhere the desktop's own title bar
+  stays ([../ui.md](../ui.md#the-window)). A session this computer hosts
+  leaves the window at the size it had before it.
 - **The window's glass.** GPUI blurs behind a window only under Wayland,
   where the compositor offers KDE's blur (KWin, its blur effect on and
   compositing with OpenGL); elsewhere, KWin drawing without a GPU
@@ -121,7 +126,13 @@ portal`).
   set up as Sunshine sets them up: no B-frames, an endless GOP, a VBV of
   about a frame, an IDR on a loss (none of these encoders invalidates
   references). swscale converts to BT.709 4:2:0 and
-  scales (`helio-encode/src/ffmpeg.rs`); to 4:4:4 for a client that asks
+  scales (`helio-encode/src/ffmpeg.rs`): at the stream's own size, in up
+  to six bands of rows at once (the first on the encoding thread, the rest
+  on worker threads), because one
+  conversion of a 3024x1890 picture on one core took 16.0 ms on a Ryzen 3
+  5300U, which held the stream to 25–29 fps whatever the encoder could do.
+  A picture the capture has not changed is encoded again from the one
+  already converted (and uploaded to VA-API). To 4:4:4 for a client that asks
   for it, where NVENC or x264 encodes (VA-API takes 4:2:0 only). No HDR:
   the X server and the portal share SDR pictures. OpenH264 and VA-API keep
   the bitrate a session opened with. OpenH264 also adds IDRs of its own at
