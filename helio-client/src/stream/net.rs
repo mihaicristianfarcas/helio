@@ -1076,16 +1076,11 @@ fn start_audio(channels: u8) -> Option<Player> {
     let result = Player::start(channels, helio_audio::cpal_out::open);
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let result: Result<Player, String> = Err("no audio output on this platform yet".into());
-    match result {
-        Ok(p) => {
-            tracing::info!(channels, "audio playing");
-            Some(p)
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "no audio");
-            None
-        }
-    }
+    // Back at once: the player opens the output on its own thread and says
+    // there whether it plays, so this thread goes on reading the stream.
+    result
+        .map_err(|e| tracing::warn!(error = %e, "no audio"))
+        .ok()
 }
 
 /// Which ways the clipboard goes, as the host's permissions for this device
