@@ -11,7 +11,7 @@ needs to be run, forwarded or paid for.
 | Port | Protocol | What | Reachable from |
 |---|---|---|---|
 | 47800 | UDP | The tunnel: every stream, all paired clients | wherever clients are |
-| 47801 | TCP | Pairing (PIN) and host information | the local network: private, link-local and loopback addresses, and Tailscale's 100.64.0.0/10; the host closes a connection from any other address unanswered |
+| 47801 | TCP | Pairing (PIN) and host information | the local network, over IPv4 and IPv6: private, link-local and loopback addresses (on IPv6, unique local fc00::/7, where Tailscale's IPv6 addresses are), and Tailscale's 100.64.0.0/10; the host closes a connection from any other address unanswered |
 | 47802 | TCP (HTTPS) | Helio Host's API, for Helio and `helio host` on the host | the host itself (localhost) |
 
 All three are settings on the host (**Settings → Hosting**, under Ports, or
@@ -41,6 +41,13 @@ for one too, and also punches.
 1. **Candidates.** Each side collects the addresses it might be reached at:
    its LAN addresses, the public address its NAT gives the tunnel's socket
    (STUN, on that same socket), and a port mapping if the router grants one.
+   Only public addresses go on the DHT: an address that is not (private,
+   loopback, link-local, carrier-grade NAT, multicast and the like), or
+   port 0, is dropped from what a STUN reply names, from what is published
+   and from what a record read says (`helio_nat::portmap::is_public`), so a
+   record never sends the other side into a local network. The host's LAN
+   address comes from what the client saved of it, where mDNS or the
+   pairing found it.
 2. **Rendezvous.** PIN pairing gives each client a 32-byte rendezvous
    secret of its own: the host makes it, keeps it with that client
    (`clients.toml`), and no other device has it. A client added without a
@@ -75,9 +82,10 @@ for one too, and also punches.
    opens its own NAT towards the client. An intent is new by its nonce, not
    by its time, so a client's clock up to 10 minutes off the host's does
    not matter (near midnight UTC the host looks into the next day's slot
-   too); one stamped more than 10 minutes before the host's clock is
-   ignored. Whichever handshake lands first wins, and WireGuard roaming
-   keeps the path.
+   too); one stamped more than 10 minutes before or after the host's clock
+   is ignored. The host remembers each client's last 32 nonces, so a
+   replayed intent is not punched for again. Whichever handshake lands
+   first wins, and WireGuard roaming keeps the path.
 4. **Keeping it open.** The tunnel's keepalive holds the NAT mappings during
    a session; the host re-checks its public address by STUN every 25 s.
 

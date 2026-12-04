@@ -244,7 +244,9 @@ No keys are copied by hand:
    sides a key that only they have — the pairing is hybrid, like the tunnel,
    so a recording of it stays closed to a future quantum computer. Each side
    then sends its tunnel keys (X25519 and ML-KEM-768) under it, with the
-   keys for finding each other across the internet.
+   keys for finding each other across the internet; the host sends its
+   tunnel's port there too, so the client never trusts one said in the
+   clear.
 
 A client is then known by its tunnel key; there is nothing else to steal
 from the network. See [SECURITY.md](../SECURITY.md) for the model, and

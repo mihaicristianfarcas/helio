@@ -37,8 +37,8 @@ device then says under the PIN's key, or nothing is paired; the name loses
 its control and bidirectional characters first, so it cannot rearrange
 itself on the prompt. The pairing
 port (TCP 47801) serves the local network only: the host closes a
-connection from anything but a private, link-local or loopback address, or
-Tailscale's 100.64.0.0/10.
+connection from anything but a private (on IPv6, unique local),
+link-local or loopback address, or Tailscale's 100.64.0.0/10.
 
 **Finding the host across the internet.** With internet access on, the
 host publishes its public addresses on the BitTorrent Mainline DHT, and
