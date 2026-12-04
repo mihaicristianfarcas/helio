@@ -18,6 +18,8 @@ pub enum Command {
     Help {
         host: bool,
     },
+    /// `--version`, `-V` or `version`: which build this is.
+    Version,
     Identity,
     Discover,
     Pair {
@@ -150,6 +152,10 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
         return Ok(Command::Help { host });
     }
     Ok(match command {
+        "--version" | "-V" | "version" => {
+            exactly(command, rest, [], false)?;
+            Command::Version
+        }
         "identity" => {
             exactly(command, rest, [], false)?;
             Command::Identity
@@ -661,6 +667,16 @@ mod tests {
         ] {
             assert_eq!(read(line), Ok(Command::Help { host: true }), "{line}");
         }
+    }
+
+    #[test]
+    fn the_version_is_asked_for_in_every_usual_way_and_alone() {
+        for line in ["--version", "-V", "version"] {
+            assert_eq!(read(line), Ok(Command::Version), "{line}");
+        }
+        assert!(refused("--version gaming-pc").0.contains("gaming-pc"));
+        // `--help` wins wherever it is, as for every command.
+        assert_eq!(read("--version --help"), Ok(Command::Help { host: false }));
     }
 
     #[test]
