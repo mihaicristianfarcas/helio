@@ -91,13 +91,24 @@ const START_GRACE: Duration = Duration::from_secs(3);
 /// Agent notes kept for the API.
 const AGENT_LOG_LEN: usize = 200;
 
+/// How long the receive thread remembers the reason the host ended a peer's
+/// session: if that single UDP `SessionEnd` datagram is lost and the client's
+/// next loss report or recovery request arrives, it gets that reason again
+/// rather than `NoSession` (which would make it renegotiate a new session).
+const RECENTLY_ENDED_FOR: Duration = Duration::from_secs(5);
+
 pub enum SessionCmd {
     Start {
         peer: Arc<Peer>,
         req: SessionStart,
     },
+    /// The client asked to end its session (or a paired client was removed).
     End {
         peer: PeerId,
+        reason: EndReason,
+    },
+    /// The host itself ended the active session (the API): notify the client.
+    HostEnd {
         reason: EndReason,
     },
     Loss {
@@ -255,6 +266,10 @@ pub struct Shared {
     pub clip: Mutex<Option<Clip>>,
     /// A restart asked for, which may wait for the session to end.
     pub restart: crate::restart::Restart,
+    /// The peer whose session the host just ended and why, so a stray packet
+    /// after a dropped `SessionEnd` gets the real reason instead of
+    /// `NoSession`.
+    last_ended: Mutex<Option<(PeerId, EndReason, Instant)>>,
 }
 
 /// Clipboard sharing: here, or (a Windows host, which runs as SYSTEM) in a
@@ -327,6 +342,33 @@ impl Shared {
     /// The session's client, or one of its watchers.
     pub fn receives_video(&self, peer: PeerId) -> bool {
         self.is_active(peer) || (peer != 0 && self.watchers.lock().contains(&peer))
+    }
+
+    /// Note that the host ended `peer`'s session for `reason`.
+    pub fn record_ended(&self, peer: PeerId, reason: EndReason) {
+        if peer != 0 {
+            *self.last_ended.lock() = Some((peer, reason, Instant::now()));
+        }
+    }
+
+    /// Clear any remembered host-ended reason once `peer` starts a new
+    /// session.
+    pub fn clear_ended(&self, peer: PeerId) {
+        let mut guard = self.last_ended.lock();
+        if guard.is_some_and(|(p, _, _)| p == peer) {
+            *guard = None;
+        }
+    }
+
+    /// The reason the host recently ended `peer`'s session, if within
+    /// [`RECENTLY_ENDED_FOR`].
+    pub fn recently_ended(&self, peer: PeerId) -> Option<EndReason> {
+        self.recently_ended_at(peer, Instant::now())
+    }
+
+    fn recently_ended_at(&self, peer: PeerId, now: Instant) -> Option<EndReason> {
+        let (p, reason, at) = (*self.last_ended.lock())?;
+        (p == peer && now.saturating_duration_since(at) <= RECENTLY_ENDED_FOR).then_some(reason)
     }
 
     /// Record what the session's agent says it is doing.
@@ -523,6 +565,12 @@ impl SessionManager {
                         self.teardown(None);
                     } else {
                         self.drop_watcher(peer);
+                    }
+                }
+                Ok(SessionCmd::HostEnd { reason }) => {
+                    if self.active.is_some() {
+                        tracing::info!(?reason, "host ended the session");
+                        self.teardown(Some(reason));
                     }
                 }
                 Ok(SessionCmd::AgentControl { peer, op }) => self.agent_control(peer, op),
@@ -780,6 +828,7 @@ impl SessionManager {
             tracing::info!(client = self.name_of(&peer), permissions = ?permissions.names(), "a person's session");
         }
         *self.shared.video.lock() = Some(video.commands());
+        self.shared.clear_ended(peer.id());
         self.shared.active_peer.store(peer.id(), Ordering::Release);
 
         let (audio, channels) = match self.platform.audio(
@@ -1377,6 +1426,7 @@ impl SessionManager {
 
     fn teardown(&mut self, notify: Option<EndReason>) {
         if let (Some(reason), Some(a)) = (notify, &self.active) {
+            self.shared.record_ended(a.peer.id(), reason);
             send_control(&self.endpoint, &a.peer, Control::SessionEnd(reason));
         }
         self.end_watchers(notify.unwrap_or(EndReason::Quit));
@@ -1598,5 +1648,18 @@ mod tests {
             handed_over.record(us);
         }
         assert_eq!(host_latency_ms(Some(&handed_over), 9.6), 9.0);
+    }
+
+    #[test]
+    fn a_host_ended_session_is_remembered_for_stray_packets() {
+        let shared = Shared::default();
+        assert_eq!(shared.recently_ended(7), None);
+        shared.record_ended(7, EndReason::Quit);
+        assert_eq!(shared.recently_ended(7), Some(EndReason::Quit));
+        assert_eq!(shared.recently_ended(8), None);
+        let expired = Instant::now() + RECENTLY_ENDED_FOR + Duration::from_millis(1);
+        assert_eq!(shared.recently_ended_at(7, expired), None);
+        shared.clear_ended(7);
+        assert_eq!(shared.recently_ended(7), None);
     }
 }

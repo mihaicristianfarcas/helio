@@ -237,15 +237,12 @@ impl Host {
         self.shared.agent_log.lock().iter().cloned().collect()
     }
 
-    /// End whatever session is running (the API).
+    /// End whatever session is running (the API), notifying the client so it
+    /// closes cleanly rather than renegotiating on `NoSession`.
     pub fn end_session(&self) {
-        let peer = self.shared.active_peer.load(Ordering::Acquire);
-        if peer != 0 {
-            let _ = self.sessions.send(crate::session::SessionCmd::End {
-                peer,
-                reason: EndReason::Quit,
-            });
-        }
+        let _ = self.sessions.send(crate::session::SessionCmd::HostEnd {
+            reason: EndReason::Quit,
+        });
     }
 
     pub fn stopping(&self) -> bool {
@@ -358,9 +355,10 @@ impl Host {
         if let Some(c) = &removed {
             if let Some(p) = c.public() {
                 if let Some(peer) = self.endpoint.remove_peer(&p.x25519) {
+                    self.reply(&peer, Control::SessionEnd(EndReason::NotAllowed));
                     let _ = self.sessions.send(crate::session::SessionCmd::End {
                         peer: peer.id(),
-                        reason: EndReason::Quit,
+                        reason: EndReason::NotAllowed,
                     });
                 }
             }
@@ -498,9 +496,15 @@ impl Host {
             Control::LossReport(report) => {
                 // A streaming client reports every second. One this host has
                 // no session for (Helio Host restarted under it) gets no video, so
-                // asks for nothing else that would tell it: tell it here.
+                // asks for nothing else that would tell it: tell it here,
+                // repeating a recent host-initiated end reason instead of
+                // `NoSession` so a dropped `SessionEnd` does not renegotiate.
                 if !self.shared.receives_video(peer.id()) {
-                    self.reply(peer, Control::SessionEnd(EndReason::NoSession));
+                    let reason = self
+                        .shared
+                        .recently_ended(peer.id())
+                        .unwrap_or(EndReason::NoSession);
+                    self.reply(peer, Control::SessionEnd(reason));
                     return;
                 }
                 let _ = self.sessions.send(crate::session::SessionCmd::Loss {
@@ -528,8 +532,13 @@ impl Host {
                 if !self.shared.receives_video(peer.id()) {
                     // A client that believes in a session the host does not
                     // have (host restarted, session replaced): tell it, so it
-                    // starts a new one instead of asking forever.
-                    self.reply(peer, Control::SessionEnd(EndReason::NoSession));
+                    // starts a new one instead of asking forever — or resend a
+                    // recent host-ended reason if that datagram was lost.
+                    let reason = self
+                        .shared
+                        .recently_ended(peer.id())
+                        .unwrap_or(EndReason::NoSession);
+                    self.reply(peer, Control::SessionEnd(reason));
                     return;
                 }
                 if let Some(v) = self.shared.video.lock().as_ref() {
