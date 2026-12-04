@@ -192,14 +192,15 @@ asked again when something says it may have changed (the app starting, a
 switch made, the host's API coming or going, the window coming forward),
 never on a timer.
 
-While hosting is on, the app shows the host's icon, in the menu bar on a Mac
-and the notification area on Windows: what the host is doing, a device
-asking to pair (also a system notification, unless the window is in front),
-Open Helio, Check for Updates, Report a Bug, Quit Helio. With the icon there, closing the
+While hosting is on, the app shows the host's icon, in the menu bar on a Mac,
+the notification area on Windows and the panel's system tray on Linux (a
+StatusNotifierItem): what the host is doing, a device asking to pair (also
+a system notification, unless the window is in front), Open Helio, Check
+for Updates, Report a Bug, Quit Helio. With the icon there, closing the
 window leaves the app running behind it (on a Mac, without a Dock tile until
-the window opens again); with hosting off, closing the window quits.
-Quitting the app never stops the host. Linux has no tray: closing the window
-quits there, and the host runs on.
+the window opens again); with hosting off, or on a Linux desktop whose panel
+shows no tray icons, closing the window quits. Quitting the app never stops
+the host.
 
 With the window open the host is asked every second; with only the icon
 looking, every three seconds, and not for its devices or the agent's log.

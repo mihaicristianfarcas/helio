@@ -6,9 +6,10 @@
 //!   changes what the next sign-in does and nothing now (unloading would
 //!   end the running app, were it launchd that started it).
 //! - Windows: a value under the user's own `Run` key.
-//! - Linux: none. There is no tray there (see `tray`), so there is nothing
-//!   to show at sign-in; the desktop's own "startup applications" can start
-//!   the window if someone wants that.
+//! - Linux: an XDG autostart entry in `~/.config/autostart`, which GNOME,
+//!   KDE Plasma and the other desktops start at sign-in. One the user turned
+//!   off in the desktop's own settings (`Hidden=true`, or GNOME's
+//!   `X-GNOME-Autostart-enabled=false`) does not count as on.
 //!
 //! All of it is the signed-in user's own: nothing here needs an
 //! administrator.
@@ -28,7 +29,7 @@ pub struct LoginItem {
 
 /// Whether this system can start the app at login at all.
 pub const fn supported() -> bool {
-    cfg!(any(target_os = "macos", windows))
+    cfg!(any(target_os = "macos", windows, target_os = "linux"))
 }
 
 impl LoginItem {
@@ -90,6 +91,79 @@ fn run_command(item: &LoginItem, exe: &Path) -> String {
         command.push_str(arg);
     }
     command
+}
+
+/// One argument of a desktop entry's `Exec` line, as the Desktop Entry
+/// Specification has it: quoted, with `"`, `` ` ``, `$` and `\` escaped by a
+/// backslash inside the quotes, and that backslash doubled again, because a
+/// reader undoes the string escape (`\\`) before the quoting; `%` doubled (a
+/// field code otherwise). So a literal `$` is written `\\$`, and a
+/// backslash four of them, the spec's own unambiguous forms.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn exec_argument(arg: &str) -> String {
+    let mut quoted = String::from("\"");
+    for c in arg.chars() {
+        match c {
+            '"' | '`' | '$' => {
+                quoted.push_str("\\\\");
+                quoted.push(c);
+            }
+            '\\' => quoted.push_str("\\\\\\\\"),
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The `Exec` line that runs `exe` with the item's arguments.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn exec_line(item: &LoginItem, exe: &Path) -> String {
+    let mut line = format!("Exec={}", exec_argument(&exe.to_string_lossy()));
+    for arg in item.args {
+        line.push(' ');
+        line.push_str(&exec_argument(arg));
+    }
+    line
+}
+
+/// The autostart entry that runs `exe` at sign-in. `icon` is the launcher
+/// entry's icon (the item's id), which desktops show in their list of
+/// startup applications.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn autostart_entry(item: &LoginItem, exe: &Path) -> String {
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={name}\n\
+         {exec}\n\
+         Icon={id}\n\
+         Terminal=false\n\
+         NoDisplay=true\n\
+         X-GNOME-Autostart-enabled=true\n",
+        name = item.name,
+        exec = exec_line(item, exe),
+        id = item.id,
+    )
+}
+
+/// Whether an autostart entry's text runs `exe` with the item's arguments,
+/// and the desktop has not been told to skip it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn autostart_runs(text: &str, item: &LoginItem, exe: &Path) -> bool {
+    let exec = exec_line(item, exe);
+    let mut runs = false;
+    for line in text.lines().map(str::trim) {
+        if line == exec {
+            runs = true;
+        } else if line.eq_ignore_ascii_case("Hidden=true")
+            || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+        {
+            return false;
+        }
+    }
+    runs
 }
 
 #[cfg(target_os = "macos")]
@@ -223,7 +297,53 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::path::{Path, PathBuf};
+
+    use super::{autostart_entry, autostart_runs, LoginItem};
+
+    /// `$XDG_CONFIG_HOME/autostart/ID.desktop`, `~/.config` without it.
+    fn entry(item: &LoginItem) -> Option<PathBuf> {
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|c| !c.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|h| !h.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config"))
+            })?;
+        Some(
+            config
+                .join("autostart")
+                .join(format!("{}.desktop", item.id)),
+        )
+    }
+
+    pub(super) fn enabled(item: &LoginItem, exe: &Path) -> bool {
+        // As on a Mac: the entry must start this copy of the app.
+        entry(item)
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .is_some_and(|text| autostart_runs(&text, item, exe))
+    }
+
+    pub(super) fn set(item: &LoginItem, exe: &Path, on: bool) -> Result<(), String> {
+        let path = entry(item).ok_or("There is no home folder to keep it in.")?;
+        if on {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&path, autostart_entry(item, exe)).map_err(|e| e.to_string())
+        } else {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 mod platform {
     use std::path::Path;
 
@@ -266,6 +386,44 @@ mod tests {
     fn a_path_with_markup_in_it_stays_one_string() {
         let text = launch_agent(&ITEM, Path::new("/Users/a&b/<App>"));
         assert!(text.contains("<string>/Users/a&amp;b/&lt;App&gt;</string>"));
+    }
+
+    #[test]
+    fn the_autostart_entry_runs_the_program_hidden_with_its_arguments() {
+        let text = autostart_entry(&ITEM, Path::new("/home/a b/.local/bin/app"));
+        assert!(text.starts_with("[Desktop Entry]\n"));
+        assert!(text.contains("\nExec=\"/home/a b/.local/bin/app\" \"--background\"\n"));
+        assert!(text.contains("\nIcon=dev.example.App\n"));
+        assert!(text.contains("\nNoDisplay=true\n"));
+        assert!(autostart_runs(
+            &text,
+            &ITEM,
+            Path::new("/home/a b/.local/bin/app")
+        ));
+        // Another copy of the app is not this one starting at login.
+        assert!(!autostart_runs(&text, &ITEM, Path::new("/opt/app")));
+    }
+
+    #[test]
+    fn an_exec_argument_keeps_quotes_dollars_backslashes_and_percents_literal() {
+        assert_eq!(exec_argument("/a/b"), "\"/a/b\"");
+        assert_eq!(exec_argument("a\"b"), r#""a\\"b""#);
+        assert_eq!(exec_argument("$HOME`x`"), r#""\\$HOME\\`x\\`""#);
+        assert_eq!(exec_argument(r"a\b"), r#""a\\\\b""#);
+        assert_eq!(exec_argument("50%"), "\"50%%\"");
+    }
+
+    #[test]
+    fn an_autostart_entry_the_desktop_turned_off_is_not_on() {
+        let exe = Path::new("/usr/bin/app");
+        let entry = autostart_entry(&ITEM, exe);
+        let hidden = format!("{entry}Hidden=true\n");
+        let gnome_off = entry.replace(
+            "X-GNOME-Autostart-enabled=true",
+            "X-GNOME-Autostart-enabled=false",
+        );
+        assert!(!autostart_runs(&hidden, &ITEM, exe));
+        assert!(!autostart_runs(&gnome_off, &ITEM, exe));
     }
 
     #[test]

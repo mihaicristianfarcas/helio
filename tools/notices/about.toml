@@ -19,6 +19,9 @@ accepted = [
     "MPL-2.0",
     "bzip2-1.0.6",
     "WTFPL",
+    # ksni, the Linux tray icon: a public-domain dedication, which the FSF
+    # lists as compatible with the GPL.
+    "Unlicense",
     # The fonts the Linux client bundles as data (epaint_default_fonts): they
     # go with the program under their own licenses, whose texts are in the file.
     "OFL-1.1",
