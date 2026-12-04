@@ -138,7 +138,8 @@ const HELIO: Page = Page {
         },
     ],
     notes: &[
-        "Ctrl-C ends a stream as Ctrl+Alt+Shift+Q does. More in docs/cli.md:\n\
+        "Ctrl-C ends a stream as Ctrl+Alt+Shift+Q does. helio --version says which\n\
+         build this is: its version and commit. More in docs/cli.md:\n\
          https://github.com/mihaicristianfarcas/helio/blob/main/docs/cli.md",
     ],
 };

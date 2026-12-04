@@ -3,7 +3,9 @@
 `helio` is Helio's command line: streaming and pairing from a terminal,
 and this computer as a host with `helio host`. It is the one command you
 type. `helio --help` lists every command, and `helio host --help` the
-host's. AI agents have a command of their own, [`helio-agent`](#helio-agent--ai-agents).
+host's. `helio --version` (or `-V`) prints its version and the commit it was
+built from, `helio 0.10.0 (de7b8b9)`: the commit tells two builds of one
+version apart. AI agents have a command of their own, [`helio-agent`](#helio-agent--ai-agents).
 
 `helio` comes with Helio, inside the app: the app's own program is the
 command when it is started as `helio`. Installing Helio does not put it on

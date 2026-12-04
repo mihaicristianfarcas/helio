@@ -14,6 +14,9 @@ helio-host-data = { path = "../helio-host-data" }
 helio-pairing = { path = "../helio-pairing" }
 helio-proto = { path = "../helio-proto" }
 helio-transport = { path = "../helio-transport" }
+# `helio --version`: the version and commit the app and its update check
+# read (`helio_update::Build`).
+helio-update = { path = "../helio-update" }
 crossbeam-channel = "0.5"
 ctrlc = { version = "3", features = ["termination"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
