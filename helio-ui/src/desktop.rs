@@ -245,8 +245,10 @@ mod linux {
     /// it no longer listens to (wl_registry has no destructor); it is one
     /// per click on the tray.
     pub(super) fn activate(window: &gpui::Window, token: String) -> Result<(), String> {
-        let display = window.display_handle().map_err(|e| e.to_string())?;
-        let surface = window.window_handle().map_err(|e| e.to_string())?;
+        // The traits' methods by name: gpui's Window has a `window_handle`
+        // of its own, which returns its id.
+        let display = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
+        let surface = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
         let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(surface)) =
             (display.as_raw(), surface.as_raw())
         else {
