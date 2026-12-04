@@ -23,7 +23,7 @@ use helio_encode::EncoderConfig;
 use helio_proto::clock;
 use helio_transport::Endpoint;
 
-use crate::pipeline::{Cadence, EncodeThread, FrameOut};
+use crate::pipeline::{Cadence, EncodeThread, FrameOut, StartFailure};
 pub use crate::pipeline::{VideoCmd, VideoHandle};
 use crate::sender;
 
@@ -54,9 +54,23 @@ pub fn start(
     params: VideoParams,
     endpoint: Arc<Endpoint>,
     recipients: sender::Recipients,
-) -> Result<VideoHandle, String> {
+) -> Result<VideoHandle, StartFailure> {
     let pace_mbps = params.pace_mbps;
     crate::pipeline::start(params, pace_mbps, endpoint, recipients, encode_loop)
+}
+
+/// The capture gave no first image in time, and `why`, where the platform
+/// can tell (`platform::why_no_image`): for the log, and a note for the
+/// client.
+fn no_image(why: Option<(&'static str, u8)>) -> StartFailure {
+    let error = "no desktop image within 5 s";
+    match why {
+        Some((why, note)) => StartFailure {
+            error: format!("{error}: {why}"),
+            note: Some(note),
+        },
+        None => error.to_string().into(),
+    }
 }
 
 fn encode_loop(thread: EncodeThread<VideoParams>) {
@@ -70,17 +84,19 @@ fn encode_loop(thread: EncodeThread<VideoParams>) {
         ready,
     } = thread;
     let e = params.encoder;
-    let setup = crate::platform::open_video(&params).and_then(|(mut cap, enc)| {
-        // The first image, so the first frame out is the desktop.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while cap.image().is_none() {
-            if Instant::now() > deadline {
-                return Err("no desktop image within 5 s".to_string());
+    let setup = crate::platform::open_video(&params)
+        .map_err(StartFailure::from)
+        .and_then(|(mut cap, enc)| {
+            // The first image, so the first frame out is the desktop.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while cap.image().is_none() {
+                if Instant::now() > deadline {
+                    return Err(no_image(crate::platform::why_no_image(&cap)));
+                }
+                let _ = cap.grab(100);
             }
-            let _ = cap.grab(100);
-        }
-        Ok((cap, enc))
-    });
+            Ok((cap, enc))
+        });
     let (mut cap, mut enc) = match setup {
         Ok(v) => {
             let _ = ready.send(Ok(()));
@@ -238,5 +254,23 @@ fn encode_loop(thread: EncodeThread<VideoParams>) {
         index += 1;
         last_submit = Some(now);
         force_idr = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_first_image_says_why_where_the_platform_can_tell() {
+        let plain = no_image(None);
+        assert_eq!(plain.error, "no desktop image within 5 s");
+        assert_eq!(plain.note, None);
+        let told = no_image(Some(("PipeWire never linked it", 3)));
+        assert_eq!(
+            told.error,
+            "no desktop image within 5 s: PipeWire never linked it"
+        );
+        assert_eq!(told.note, Some(3));
     }
 }

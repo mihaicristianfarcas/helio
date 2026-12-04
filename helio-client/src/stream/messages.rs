@@ -20,6 +20,12 @@ pub(super) fn host_warning(code: u8, host: &str) -> Option<String> {
             "{host} is not allowed to record its screen: on that Mac, allow Helio Host in \
                 System Settings > Privacy & Security > Screen & System Audio Recording, then try again"
         )),
+        host_warning::SCREEN_NOT_LINKED => Some(format!(
+            "{host} got no picture from its desktop: PipeWire there never connected the screen \
+                to Helio Host. That is the job of WirePlumber, PipeWire's session manager: on \
+                that computer, see whether it is stuck or busy (systemctl --user status \
+                wireplumber)."
+        )),
         _ => None,
     }
 }
@@ -185,5 +191,16 @@ mod tests {
         assert_eq!(held_back(Permissions::PERSON_CONTROL.bits(), "pc"), None);
         let no_pads = Permissions::PERSON_ALL.with(permission::CONTROLLER, false);
         assert_eq!(held_back(no_pads.bits(), "pc"), None);
+    }
+
+    #[test]
+    fn every_note_that_replaces_a_refusal_has_words() {
+        use helio_proto::control::host_warning;
+        for code in 0..=u8::MAX {
+            if host_warning::explains_refusal(code) {
+                let text = host_warning(code, "gaming-pc").unwrap_or_default();
+                assert!(text.starts_with("gaming-pc "), "{code}: {text:?}");
+            }
+        }
     }
 }

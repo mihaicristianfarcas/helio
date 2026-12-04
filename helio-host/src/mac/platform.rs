@@ -314,6 +314,12 @@ pub fn open_video(params: &VideoParams) -> Result<(SckCapture, VtEncoder), Strin
     Ok((cap, enc))
 }
 
+/// Why the capture gave no first image: ScreenCaptureKit says no more than
+/// that none came.
+pub fn why_no_image(_cap: &SckCapture) -> Option<(&'static str, u8)> {
+    None
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;

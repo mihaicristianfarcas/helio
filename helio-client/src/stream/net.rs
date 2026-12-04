@@ -497,7 +497,7 @@ impl NetLoop {
                 }
             }
             Control::HostWarning(code)
-                if code == helio_proto::control::host_warning::CAPTURE_BLOCKED =>
+                if helio_proto::control::host_warning::explains_refusal(code) =>
             {
                 self.refusal_reason = Some(code);
             }

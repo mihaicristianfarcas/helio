@@ -450,6 +450,15 @@ pub mod host_warning {
     /// The host cannot capture its screen (on a Mac: Helio Host lacks the Screen
     /// Recording permission). Sent before the refusal it explains.
     pub const CAPTURE_BLOCKED: u8 = 2;
+    /// The host's desktop never connected its screen to Helio Host (on Linux:
+    /// PipeWire's session manager did not link the screen cast). Sent before
+    /// the refusal it explains.
+    pub const SCREEN_NOT_LINKED: u8 = 3;
+
+    /// A note that says why the refusal following it came, in its place.
+    pub fn explains_refusal(code: u8) -> bool {
+        matches!(code, CAPTURE_BLOCKED | SCREEN_NOT_LINKED)
+    }
 }
 
 const OP_SESSION_START: u8 = 1;
@@ -1005,5 +1014,18 @@ mod tests {
         assert_eq!(Control::decode(&[]), None);
         assert_eq!(Control::decode(&[0]), None);
         assert_eq!(Control::decode(&[255]), None);
+    }
+
+    #[test]
+    fn only_a_note_about_starting_takes_the_place_of_a_refusal() {
+        assert!(host_warning::explains_refusal(
+            host_warning::CAPTURE_BLOCKED
+        ));
+        assert!(host_warning::explains_refusal(
+            host_warning::SCREEN_NOT_LINKED
+        ));
+        // Said during a session, not instead of a refusal.
+        assert!(!host_warning::explains_refusal(host_warning::INPUT_BLOCKED));
+        assert!(!host_warning::explains_refusal(0));
     }
 }

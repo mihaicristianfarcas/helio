@@ -131,7 +131,22 @@ pub struct EncodeThread<P> {
     pub streaming: Arc<AtomicBool>,
     pub stats: Arc<VideoStats>,
     /// Told once whether the capture and encoder came up.
-    pub ready: Sender<Result<(), String>>,
+    pub ready: Sender<Result<(), StartFailure>>,
+}
+
+/// Why a pipeline did not start: what the host's log says, and a note for
+/// the client (`control::host_warning`), sent before the refusal, where the
+/// platform can say more than that the capture failed.
+#[derive(Debug)]
+pub struct StartFailure {
+    pub error: String,
+    pub note: Option<u8>,
+}
+
+impl From<String> for StartFailure {
+    fn from(error: String) -> StartFailure {
+        StartFailure { error, note: None }
+    }
 }
 
 /// Start the send thread, and `encode_loop` on a thread of its own. Blocks
@@ -143,7 +158,7 @@ pub fn start<P: Send + 'static>(
     endpoint: Arc<Endpoint>,
     recipients: sender::Recipients,
     encode_loop: fn(EncodeThread<P>),
-) -> Result<VideoHandle, String> {
+) -> Result<VideoHandle, StartFailure> {
     let stop = Arc::new(AtomicBool::new(false));
     let streaming = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(VideoStats::default());
@@ -219,7 +234,9 @@ pub fn start<P: Send + 'static>(
         }
         Err(_) => {
             handle.shutdown();
-            Err("video pipeline did not start within 10 s".into())
+            Err("video pipeline did not start within 10 s"
+                .to_string()
+                .into())
         }
     }
 }

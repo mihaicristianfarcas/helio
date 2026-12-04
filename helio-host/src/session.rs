@@ -458,9 +458,10 @@ pub struct SessionManager {
     status: Arc<Mutex<Option<SessionStatus>>>,
     clients: Arc<Mutex<Clients>>,
     last_loss: LossReport,
-    /// The last request refused, and why: the client resends a request until
-    /// it hears back, and each copy must not start another attempt.
-    refused: Option<(PeerId, SessionStart, AckStatus)>,
+    /// The last request refused, why, and the note saying so: the client
+    /// resends a request until it hears back, and each copy must not start
+    /// another attempt.
+    refused: Option<(PeerId, SessionStart, AckStatus, Option<u8>)>,
     /// When the key held on the host repeats next.
     repeat_due: Option<Instant>,
     /// What held agents' sessions that ended, for their next ones.
@@ -551,13 +552,28 @@ impl SessionManager {
     }
 
     fn refuse(&mut self, peer: &Peer, req: &SessionStart, status: AckStatus) {
-        tracing::warn!(?status, "session refused");
-        self.refused = Some((peer.id(), *req, status));
-        self.send_refusal(peer, req, status);
+        self.refuse_saying(peer, req, status, None);
     }
 
-    fn send_refusal(&self, peer: &Peer, req: &SessionStart, status: AckStatus) {
-        if let Some(note) = self.platform.refusal_note(status) {
+    /// [`Self::refuse`], with a note (`control::host_warning`) that says why
+    /// better than `status` does.
+    fn refuse_saying(
+        &mut self,
+        peer: &Peer,
+        req: &SessionStart,
+        status: AckStatus,
+        note: Option<u8>,
+    ) {
+        tracing::warn!(?status, "session refused");
+        self.refused = Some((peer.id(), *req, status, note));
+        self.send_refusal(peer, req, status, note);
+    }
+
+    fn send_refusal(&self, peer: &Peer, req: &SessionStart, status: AckStatus, note: Option<u8>) {
+        let note = note
+            .map(Control::HostWarning)
+            .or_else(|| self.platform.refusal_note(status));
+        if let Some(note) = note {
             send_control(&self.endpoint, peer, note);
         }
         self.ack(
@@ -589,9 +605,9 @@ impl SessionManager {
         }
         // A copy of a request already refused (it queued up while that
         // attempt ran): the same answer, not another attempt.
-        if let Some((p, r, status)) = self.refused {
+        if let Some((p, r, status, note)) = self.refused {
             if p == peer.id() && r == req {
-                self.send_refusal(&peer, &req, status);
+                self.send_refusal(&peer, &req, status, note);
                 return;
             }
         }
@@ -715,10 +731,10 @@ impl SessionManager {
             Arc::new(parking_lot::RwLock::new(vec![peer.clone()]));
         let video = match video::start(params, self.endpoint.clone(), recipients.clone()) {
             Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "video pipeline failed to start");
+            Err(failure) => {
+                tracing::error!(error = %failure.error, "video pipeline failed to start");
                 self.platform.abandon(display);
-                self.refuse(&peer, &req, AckStatus::Failed);
+                self.refuse_saying(&peer, &req, AckStatus::Failed, failure.note);
                 return;
             }
         };
@@ -969,22 +985,22 @@ impl SessionManager {
                 client = name,
                 "a watch refused: this device may not watch agents"
             );
-            self.send_refusal(&peer, &req, AckStatus::NotAllowed);
+            self.send_refusal(&peer, &req, AckStatus::NotAllowed, None);
             return;
         }
         // Refused without remembering it (as `refuse` would): the agent's
         // session may start any moment, and the watcher asks again.
         let Some(a) = self.active.as_mut() else {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         };
         let Some(run) = a.agent.as_mut() else {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         };
         // Agents watch nobody; and nobody watches themselves.
         if role == Role::Agent || a.peer.id() == peer.id() {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         }
         // The agent's picture, with the watcher's own permissions.
