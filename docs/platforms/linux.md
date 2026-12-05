@@ -287,8 +287,6 @@ Data and logs are in `~/.config/helio-host`.
   menu, Open Helio, Quit Helio, the window closed to the icon). A double
   click bringing a minimized window to the front with the panel's token has
   not run with a real click.
-- **Open at login** at a real login: GLib on Ubuntu 24.04 reads the entry
-  Helio writes, and no login has started Helio from it yet.
 
 ## Not built yet
 
