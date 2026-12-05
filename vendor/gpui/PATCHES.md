@@ -27,6 +27,14 @@ fields) are not marked.
   fades nothing keeps the fade of the one it is in. GPUI clips content at
   the mask's edge, and Helio's scroll areas sit on glass: a gradient
   drawn over the content would tint it.
+- **A Wayland touchpad's scrolling** (`gpui_linux`:
+  `linux/wayland/client.rs`, `linux/wayland/window.rs`). It follows the
+  fingers: GPUI scrolled three times as far as they moved, which GTK's apps
+  do not. As they leave the touchpad moving (`axis_stop`), it scrolls on
+  (`Fling`: the speed falls by e^-4 a second, as in GTK), a step at each
+  frame, until a scroll, a wheel or a click stops it: on Wayland momentum
+  is each app's to do, and GPUI stopped dead. Upstream has neither (Zed's
+  `main`, December 2026).
 
 ## Moving to another revision
 
