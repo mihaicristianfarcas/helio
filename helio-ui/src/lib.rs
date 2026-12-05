@@ -31,7 +31,7 @@ use gpui::{
 
 pub use chrome::{
     caption_buttons, divider, drag_area, nav_count, nav_dot, nav_list, nav_row, page, page_strip,
-    sidebar, sidebar_foot, sidebar_header, DividerDrag, Edge,
+    resize_handles, sidebar, sidebar_foot, sidebar_header, DividerDrag, Edge,
 };
 pub use controls::*;
 pub use focus::{
@@ -287,7 +287,7 @@ pub fn set_window_visible(window: &Window, visible: bool) {
         },
         _ => {
             if visible {
-                window.activate_window();
+                crate::desktop::bring_to_front(window);
             } else {
                 window.minimize_window();
             }

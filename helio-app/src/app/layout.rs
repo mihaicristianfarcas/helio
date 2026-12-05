@@ -13,8 +13,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{AnyElement, App, Context, InteractiveElement, IntoElement, Window};
-use helio_ui::{Edge, Metrics, Placement};
+use gpui::{
+    px, size, AnyElement, App, Context, InteractiveElement, IntoElement, Pixels, Size, Window,
+};
+use helio_ui::{Edge, Metrics, Placement, Shown};
 use serde::{Deserialize, Serialize};
 
 use super::HelioApp;
@@ -33,6 +35,14 @@ const PANEL_MAX: f32 = 760.0;
 const CONVERSATION_MIN: f32 = 320.0;
 /// How long the window must stay where it is before its place is written.
 const PLACED_AFTER: Duration = Duration::from_millis(250);
+/// How long the window must stay at one size before it counts as the user's
+/// settled size (longer than the host status poll interval, so a compositor
+/// resize caused by a virtual display appearing before the poll sees the
+/// session does not overwrite the pre-session size).
+const SETTLED_AFTER: Duration = Duration::from_secs(2);
+/// Wait after a local host session ends so the compositor finishes tearing down
+/// the virtual display and restoring the physical monitor before resizing back.
+const RESTORE_AFTER: Duration = Duration::from_millis(450);
 
 /// The lines between the panels that can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,12 +136,27 @@ pub struct LayoutState {
     resized: bool,
     /// The window moved or resized, and its place will be written.
     placing: bool,
+    /// Last windowed size settled while no local host session was active.
+    settled_size: Option<Size<Pixels>>,
+    /// Generation counter for cancelling pending settle timers.
+    settle_gen: u64,
+    /// Whether this computer's own host currently has a live streaming session
+    /// (which may have created a virtual display and moved/resized windows).
+    host_streaming: bool,
+    /// Pre-session windowed size to restore once the virtual display tears down.
+    pre_session_size: Option<Size<Pixels>>,
 }
 
 impl LayoutState {
     pub fn new(layout: Layout) -> LayoutState {
+        let settled_size = layout
+            .window
+            .as_ref()
+            .filter(|w| w.shown == Shown::Windowed)
+            .map(|w| size(px(w.width), px(w.height)));
         LayoutState {
             layout,
+            settled_size,
             ..LayoutState::default()
         }
     }
@@ -217,13 +242,36 @@ impl HelioApp {
     }
 
     /// The window moved or resized: where it is now is noted, and written
-    /// once it has been still a moment.
+    /// once it has been still a moment. Ignored while this computer's host has
+    /// an active session (whose virtual display can temporarily clamp or
+    /// rescale the window).
     pub fn placed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.host_streaming {
+            return;
+        }
         let placement = Placement::of(window, cx);
+        let windowed = placement.shown == Shown::Windowed;
+        let current_size = size(px(placement.width), px(placement.height));
+        if windowed && self.layout.settled_size.is_none() {
+            self.layout.settled_size = Some(current_size);
+        }
         if self.layout.layout.window.as_ref() == Some(&placement) {
             return;
         }
         self.layout.layout.window = Some(placement);
+        self.layout.settle_gen = self.layout.settle_gen.wrapping_add(1);
+        let gen = self.layout.settle_gen;
+        if windowed {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(SETTLED_AFTER).await;
+                let _ = this.update(cx, |this, _| {
+                    if this.layout.settle_gen == gen && !this.layout.host_streaming {
+                        this.layout.settled_size = Some(current_size);
+                    }
+                });
+            })
+            .detach();
+        }
         if std::mem::replace(&mut self.layout.placing, true) {
             return;
         }
@@ -234,9 +282,57 @@ impl HelioApp {
         .detach();
     }
 
+    /// This computer's host started or ended a session: while a session runs,
+    /// its virtual display can move and resize the window; once it tears down,
+    /// restore the pre-session windowed size.
+    pub fn host_session_changed(
+        &mut self,
+        streaming: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if streaming == self.layout.host_streaming {
+            return;
+        }
+        self.layout.host_streaming = streaming;
+        if streaming {
+            self.layout.settle_gen = self.layout.settle_gen.wrapping_add(1);
+            self.layout.placing = false;
+            self.layout.pre_session_size = self.layout.settled_size.or_else(|| {
+                (!window.is_maximized() && !window.is_fullscreen()).then(|| window.viewport_size())
+            });
+            return;
+        }
+        let Some(target) = self.layout.pre_session_size.take() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(RESTORE_AFTER).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.layout.host_streaming || window.is_maximized() || window.is_fullscreen() {
+                    return;
+                }
+                if window.viewport_size() != target || cfg!(target_os = "linux") {
+                    tracing::debug!(
+                        width = f32::from(target.width),
+                        height = f32::from(target.height),
+                        "restoring window size after host session"
+                    );
+                    window.resize(target);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Write where the window was last noted, if it is not written yet: once
     /// it is still, and as the window goes (by any of its ways to close).
     pub fn keep_placement(&mut self) {
+        if self.layout.host_streaming {
+            self.layout.placing = false;
+            return;
+        }
         if std::mem::take(&mut self.layout.placing) {
             self.layout.layout.save(&self.dir);
         }

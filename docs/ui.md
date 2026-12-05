@@ -66,7 +66,14 @@ over the sidebar; on Windows the app draws minimize, maximize and close at
 the top right in Windows' own glyphs (`chrome::caption_buttons`), and
 Windows handles them as its own (snap layouts on maximize, the double-click
 maximizing), since its title bar would sit opaque and dark above the glass.
-Linux keeps the system's title bar.
+On Linux the system's title bar stays where the compositor draws one (KDE,
+X11 window managers). Where it leaves that to the app (GNOME under Wayland:
+mutter draws no title bars for other programs), the app draws close at
+the top right, with minimize and maximize where the compositor offers them,
+and the window resizes from its edges and corners; the strip along the top
+moves it, a double click maximizes and a right click opens the window
+menu, which the app starts itself, as GPUI's Linux backend does not take
+the strip as Windows does.
 
 The first time, the window opens 1240 × 780 points in the middle of the
 main display, smaller on a screen that has no room for that. After that it
@@ -81,6 +88,15 @@ window, the conversation beside it keeping 320. All of this is kept in
 `window.toml` in the app's data folder (`app/layout.rs`), written a quarter
 second after the window stops moving and as a divider is let go; under
 `HELIO_UI_DEMO` the window keeps its first layout and writes nothing.
+While this computer's own host has a session, nothing is kept: its virtual
+display makes the desktop move and rescale windows. When the session ends,
+the window takes back the size it held for 2 s before the session (the
+host's status, which says a session began, is read every second), 450 ms
+after the end, once the desktop has removed the virtual display; a window
+maximized or in full screen is left as it is. A Windows host keeps its
+virtual display for a minute after the session
+([architecture.md](architecture.md#sessions)): the window keeps its size
+on it, and Windows puts the window back where it was when the display goes.
 
 A sidebar on the glass: **Hosts**; **This computer**; **Agents**
 (**New Session**, the Agents page) and the open **Sessions**; the
@@ -131,8 +147,9 @@ the logs, reporting an issue).
 
 Every page has the same column (`Metrics::PAGE`), and what is on it fills
 the column. On every system a page's actions (Add Host, Copy) sit beside
-its title, not in the strip along the top: on Windows the caption buttons
-end that strip, and on Linux the system's title bar is above it.
+its title, not in the strip along the top: on Windows, and on Linux where
+the app draws them, the caption buttons end that strip; elsewhere on Linux
+the system's title bar is above it.
 - **Agents** starts agent sessions; **Sessions** lists them and your own
   desktop streams ([ai-agents.md](ai-agents.md#2-work-with-it-sessions)).
 - **Settings**, each row naming a setting and saying in a line what it does:
@@ -192,14 +209,15 @@ asked again when something says it may have changed (the app starting, a
 switch made, the host's API coming or going, the window coming forward),
 never on a timer.
 
-While hosting is on, the app shows the host's icon, in the menu bar on a Mac
-and the notification area on Windows: what the host is doing, a device
-asking to pair (also a system notification, unless the window is in front),
-Open Helio, Check for Updates, Report a Bug, Quit Helio. With the icon there, closing the
+While hosting is on, the app shows the host's icon, in the menu bar on a Mac,
+the notification area on Windows and the panel's system tray on Linux (a
+StatusNotifierItem): what the host is doing, a device asking to pair (also
+a system notification, unless the window is in front), Open Helio, Check
+for Updates, Report a Bug, Quit Helio. With the icon there, closing the
 window leaves the app running behind it (on a Mac, without a Dock tile until
-the window opens again); with hosting off, closing the window quits.
-Quitting the app never stops the host. Linux has no tray: closing the window
-quits there, and the host runs on.
+the window opens again); with hosting off, or on a Linux desktop whose panel
+shows no tray icons, closing the window quits. Quitting the app never stops
+the host.
 
 With the window open the host is asked every second; with only the icon
 looking, every three seconds, and not for its devices or the agent's log.

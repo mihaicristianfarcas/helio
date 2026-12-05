@@ -87,7 +87,7 @@ Windows and Linux) opens them.
 
 | Page | Setting | What it does |
 |---|---|---|
-| General | Open at login | With hosting on, Helio's icon from the moment you log in, without its window (a LaunchAgent on a Mac, your `Run` key on Windows; not on Linux). With hosting off, nothing starts |
+| General | Open at login | With hosting on, Helio's icon from the moment you log in, without its window (a LaunchAgent on a Mac, your `Run` key on Windows, an entry in `~/.config/autostart` on Linux). With hosting off, nothing starts |
 | | The helio command | **Install** puts `helio`, the command line, on the `PATH` of terminals opened from then on; **Remove** takes it off. How each system does it, and what uninstalling Helio does to it: [cli.md](cli.md) |
 | | Set Up Again | Setup once more: what this computer is for, what it must allow, how to pair |
 | | Report a Bug… | Opens the bug form on GitHub in your browser, with Helio's version and your system filled in ([what else it asks for](logs.md)). Nothing is sent until you submit it. Also in **Help** on a Mac, and in Helio's icon's menu while hosting is on |
@@ -185,25 +185,29 @@ pairings and settings stay in the data folder either way.
 ## This computer
 
 With hosting on, Helio's **This computer** pages and **Settings → Hosting**
-are where you see and end the session, pair and unpair devices, set what
+are where you see and end the session (**End Session** on **Overview** ends
+it as the client's own Ctrl+Alt+Shift+Q does: the client closes the stream
+and does not start another), pair and unpair devices, set what
 each may do, change the host's settings and read its log. They talk to the
 host through its API, which answers this computer only: nothing on the
 network can. They use the token the host writes for its own user: on
 Windows, for the user who turned hosting on, so another account's Helio
 shows **Another user's host** until hosting is turned on from it.
 
-**Helio's icon** sits in the menu bar on a Mac and in the taskbar's
-notification area on Windows while hosting is on, with or without the
-window open. Its menu says what the host is doing (ready, streaming to
-whom, starting, stopped), opens the window, names a device asking to pair
-(a notification says so too), says when a newer Helio exists, and opens
-**Report a Bug…**. With the
+**Helio's icon** sits in the menu bar on a Mac, in the taskbar's
+notification area on Windows and in the panel's system tray on Linux while
+hosting is on, with or without the window open. Its menu says what the
+host is doing (ready, streaming to whom, starting, stopped), opens the
+window, names a device asking to pair (a notification says so too), says
+when a newer Helio exists, and opens **Report a Bug…**. With the
 icon there, closing the window leaves the app running behind it (on a Mac,
 without a Dock tile until the window is open again); **Quit Helio** in its
 menu quits the app. Either way the host keeps running: it is a service of
-its own (HelioHost, the LaunchAgent, or the user unit). Linux has no
-single tray to put an icon in, so there closing the window quits Helio, and
-the host runs on.
+its own (HelioHost, the LaunchAgent, or the user unit). On Linux the icon
+needs a panel that shows tray icons: KDE Plasma's and most others do,
+GNOME's only with the AppIndicator extension, which Ubuntu turns on.
+Without one, closing the window quits Helio, and the host runs on
+([platforms/linux.md](platforms/linux.md#helio-the-client)).
 
 | Page | Setting | Default | `config.toml` |
 |---|---|---|---|

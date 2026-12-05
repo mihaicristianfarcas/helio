@@ -37,6 +37,9 @@ struct Latest {
     /// Frames delivered so far.
     count: u64,
     failed: Option<String>,
+    /// A format was agreed with the stream's producer (see
+    /// [`PipeWireCapture::linked`]).
+    format_agreed: bool,
 }
 
 struct Shared {
@@ -102,6 +105,17 @@ impl PipeWireCapture {
                 "PipeWire did not connect within 5 s".into(),
             )),
         }
+    }
+
+    /// Whether PipeWire has linked the stream to its producer: a format is
+    /// agreed only once the session manager (WirePlumber, which connects
+    /// streams) has linked the two. A stream with none after seconds is the
+    /// session manager's doing, not the desktop's: one was stuck at 100 % of
+    /// a core on Ubuntu 24.04 (WirePlumber 0.4.17) while the sound card
+    /// reported a headset jack plugged and unplugged some 400 times a
+    /// second, and mutter's virtual monitor was made but never linked.
+    pub fn linked(&self) -> bool {
+        self.shared.latest.lock().format_agreed
     }
 
     pub fn image(&self) -> Option<Frame> {
@@ -170,20 +184,26 @@ impl Stream {
         };
         self.next = (i + 1) % BUFFERS;
         let buf = Arc::get_mut(&mut self.buffers[i]).unwrap();
-        buf.resize(row * h as usize, 0);
-        for y in 0..h as usize {
-            buf[y * row..(y + 1) * row].copy_from_slice(&data[y * stride..y * stride + row]);
+        let total = row * h as usize;
+        buf.resize(total, 0);
+        if stride == row {
+            buf.copy_from_slice(&data[..total]);
+        } else {
+            for y in 0..h as usize {
+                buf[y * row..(y + 1) * row].copy_from_slice(&data[y * stride..y * stride + row]);
+            }
         }
         let pixels: Arc<dyn Pixels> = self.buffers[i].clone();
         let mut latest = self.shared.latest.lock();
+        latest.count += 1;
         latest.frame = Some(Frame {
             pixels,
             width: w,
             height: h,
             stride: row,
             order,
+            sequence: latest.count,
         });
-        latest.count += 1;
         drop(latest);
         self.shared.arrived.notify_all();
     }
@@ -223,13 +243,20 @@ fn run(
     };
     let _listener = stream
         .add_local_listener_with_user_data(data)
-        .state_changed(|_, _, old, new| tracing::debug!(?old, ?new, "screen cast stream"))
+        .state_changed(|_, s, old, new| {
+            tracing::debug!(?old, ?new, "screen cast stream");
+            if let pw::stream::StreamState::Error(msg) = new {
+                s.shared.latest.lock().failed = Some(msg.to_string());
+                s.shared.arrived.notify_all();
+            }
+        })
         .param_changed(|_, s, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {
                 return;
             }
             if s.format.parse(param).is_ok() {
+                s.shared.latest.lock().format_agreed = true;
                 tracing::info!(
                     format = ?s.format.format(),
                     width = s.format.size().width,

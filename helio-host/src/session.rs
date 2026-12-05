@@ -91,13 +91,24 @@ const START_GRACE: Duration = Duration::from_secs(3);
 /// Agent notes kept for the API.
 const AGENT_LOG_LEN: usize = 200;
 
+/// How long the receive thread remembers the reason the host ended a peer's
+/// session: if that single UDP `SessionEnd` datagram is lost and the client's
+/// next loss report or recovery request arrives, it gets that reason again
+/// rather than `NoSession` (which would make it renegotiate a new session).
+const RECENTLY_ENDED_FOR: Duration = Duration::from_secs(5);
+
 pub enum SessionCmd {
     Start {
         peer: Arc<Peer>,
         req: SessionStart,
     },
+    /// The client asked to end its session (or a paired client was removed).
     End {
         peer: PeerId,
+        reason: EndReason,
+    },
+    /// The host itself ended the active session (the API): notify the client.
+    HostEnd {
         reason: EndReason,
     },
     Loss {
@@ -255,6 +266,10 @@ pub struct Shared {
     pub clip: Mutex<Option<Clip>>,
     /// A restart asked for, which may wait for the session to end.
     pub restart: crate::restart::Restart,
+    /// The peer whose session the host just ended and why, so a stray packet
+    /// after a dropped `SessionEnd` gets the real reason instead of
+    /// `NoSession`.
+    last_ended: Mutex<Option<(PeerId, EndReason, Instant)>>,
 }
 
 /// Clipboard sharing: here, or (a Windows host, which runs as SYSTEM) in a
@@ -327,6 +342,33 @@ impl Shared {
     /// The session's client, or one of its watchers.
     pub fn receives_video(&self, peer: PeerId) -> bool {
         self.is_active(peer) || (peer != 0 && self.watchers.lock().contains(&peer))
+    }
+
+    /// Note that the host ended `peer`'s session for `reason`.
+    pub fn record_ended(&self, peer: PeerId, reason: EndReason) {
+        if peer != 0 {
+            *self.last_ended.lock() = Some((peer, reason, Instant::now()));
+        }
+    }
+
+    /// Clear any remembered host-ended reason once `peer` starts a new
+    /// session.
+    pub fn clear_ended(&self, peer: PeerId) {
+        let mut guard = self.last_ended.lock();
+        if guard.is_some_and(|(p, _, _)| p == peer) {
+            *guard = None;
+        }
+    }
+
+    /// The reason the host recently ended `peer`'s session, if within
+    /// [`RECENTLY_ENDED_FOR`].
+    pub fn recently_ended(&self, peer: PeerId) -> Option<EndReason> {
+        self.recently_ended_at(peer, Instant::now())
+    }
+
+    fn recently_ended_at(&self, peer: PeerId, now: Instant) -> Option<EndReason> {
+        let (p, reason, at) = (*self.last_ended.lock())?;
+        (p == peer && now.saturating_duration_since(at) <= RECENTLY_ENDED_FOR).then_some(reason)
     }
 
     /// Record what the session's agent says it is doing.
@@ -458,9 +500,10 @@ pub struct SessionManager {
     status: Arc<Mutex<Option<SessionStatus>>>,
     clients: Arc<Mutex<Clients>>,
     last_loss: LossReport,
-    /// The last request refused, and why: the client resends a request until
-    /// it hears back, and each copy must not start another attempt.
-    refused: Option<(PeerId, SessionStart, AckStatus)>,
+    /// The last request refused, why, and the note saying so: the client
+    /// resends a request until it hears back, and each copy must not start
+    /// another attempt.
+    refused: Option<(PeerId, SessionStart, AckStatus, Option<u8>)>,
     /// When the key held on the host repeats next.
     repeat_due: Option<Instant>,
     /// What held agents' sessions that ended, for their next ones.
@@ -524,6 +567,12 @@ impl SessionManager {
                         self.drop_watcher(peer);
                     }
                 }
+                Ok(SessionCmd::HostEnd { reason }) => {
+                    if self.active.is_some() {
+                        tracing::info!(?reason, "host ended the session");
+                        self.teardown(Some(reason));
+                    }
+                }
                 Ok(SessionCmd::AgentControl { peer, op }) => self.agent_control(peer, op),
                 Ok(SessionCmd::Permissions { key, permissions }) => {
                     self.permissions_changed(&key, permissions)
@@ -551,13 +600,28 @@ impl SessionManager {
     }
 
     fn refuse(&mut self, peer: &Peer, req: &SessionStart, status: AckStatus) {
-        tracing::warn!(?status, "session refused");
-        self.refused = Some((peer.id(), *req, status));
-        self.send_refusal(peer, req, status);
+        self.refuse_saying(peer, req, status, None);
     }
 
-    fn send_refusal(&self, peer: &Peer, req: &SessionStart, status: AckStatus) {
-        if let Some(note) = self.platform.refusal_note(status) {
+    /// [`Self::refuse`], with a note (`control::host_warning`) that says why
+    /// better than `status` does.
+    fn refuse_saying(
+        &mut self,
+        peer: &Peer,
+        req: &SessionStart,
+        status: AckStatus,
+        note: Option<u8>,
+    ) {
+        tracing::warn!(?status, "session refused");
+        self.refused = Some((peer.id(), *req, status, note));
+        self.send_refusal(peer, req, status, note);
+    }
+
+    fn send_refusal(&self, peer: &Peer, req: &SessionStart, status: AckStatus, note: Option<u8>) {
+        let note = note
+            .map(Control::HostWarning)
+            .or_else(|| self.platform.refusal_note(status));
+        if let Some(note) = note {
             send_control(&self.endpoint, peer, note);
         }
         self.ack(
@@ -589,9 +653,9 @@ impl SessionManager {
         }
         // A copy of a request already refused (it queued up while that
         // attempt ran): the same answer, not another attempt.
-        if let Some((p, r, status)) = self.refused {
+        if let Some((p, r, status, note)) = self.refused {
             if p == peer.id() && r == req {
-                self.send_refusal(&peer, &req, status);
+                self.send_refusal(&peer, &req, status, note);
                 return;
             }
         }
@@ -715,10 +779,10 @@ impl SessionManager {
             Arc::new(parking_lot::RwLock::new(vec![peer.clone()]));
         let video = match video::start(params, self.endpoint.clone(), recipients.clone()) {
             Ok(v) => v,
-            Err(e) => {
-                tracing::error!(error = %e, "video pipeline failed to start");
+            Err(failure) => {
+                tracing::error!(error = %failure.error, "video pipeline failed to start");
                 self.platform.abandon(display);
-                self.refuse(&peer, &req, AckStatus::Failed);
+                self.refuse_saying(&peer, &req, AckStatus::Failed, failure.note);
                 return;
             }
         };
@@ -764,6 +828,7 @@ impl SessionManager {
             tracing::info!(client = self.name_of(&peer), permissions = ?permissions.names(), "a person's session");
         }
         *self.shared.video.lock() = Some(video.commands());
+        self.shared.clear_ended(peer.id());
         self.shared.active_peer.store(peer.id(), Ordering::Release);
 
         let (audio, channels) = match self.platform.audio(
@@ -969,22 +1034,22 @@ impl SessionManager {
                 client = name,
                 "a watch refused: this device may not watch agents"
             );
-            self.send_refusal(&peer, &req, AckStatus::NotAllowed);
+            self.send_refusal(&peer, &req, AckStatus::NotAllowed, None);
             return;
         }
         // Refused without remembering it (as `refuse` would): the agent's
         // session may start any moment, and the watcher asks again.
         let Some(a) = self.active.as_mut() else {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         };
         let Some(run) = a.agent.as_mut() else {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         };
         // Agents watch nobody; and nobody watches themselves.
         if role == Role::Agent || a.peer.id() == peer.id() {
-            self.send_refusal(&peer, &req, AckStatus::NothingToWatch);
+            self.send_refusal(&peer, &req, AckStatus::NothingToWatch, None);
             return;
         }
         // The agent's picture, with the watcher's own permissions.
@@ -1361,6 +1426,7 @@ impl SessionManager {
 
     fn teardown(&mut self, notify: Option<EndReason>) {
         if let (Some(reason), Some(a)) = (notify, &self.active) {
+            self.shared.record_ended(a.peer.id(), reason);
             send_control(&self.endpoint, &a.peer, Control::SessionEnd(reason));
         }
         self.end_watchers(notify.unwrap_or(EndReason::Quit));
@@ -1582,5 +1648,18 @@ mod tests {
             handed_over.record(us);
         }
         assert_eq!(host_latency_ms(Some(&handed_over), 9.6), 9.0);
+    }
+
+    #[test]
+    fn a_host_ended_session_is_remembered_for_stray_packets() {
+        let shared = Shared::default();
+        assert_eq!(shared.recently_ended(7), None);
+        shared.record_ended(7, EndReason::Quit);
+        assert_eq!(shared.recently_ended(7), Some(EndReason::Quit));
+        assert_eq!(shared.recently_ended(8), None);
+        let expired = Instant::now() + RECENTLY_ENDED_FOR + Duration::from_millis(1);
+        assert_eq!(shared.recently_ended_at(7, expired), None);
+        shared.clear_ended(7);
+        assert_eq!(shared.recently_ended(7), None);
     }
 }

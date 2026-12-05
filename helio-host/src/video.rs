@@ -18,7 +18,7 @@ use helio_encode::{EncodeError, EncodedFrame, EncoderConfig};
 use helio_proto::clock;
 use helio_transport::Endpoint;
 
-use crate::pipeline::{Cadence, EncodeThread, FrameOut};
+use crate::pipeline::{Cadence, EncodeThread, FrameOut, StartFailure};
 pub use crate::pipeline::{VideoCmd, VideoHandle};
 use crate::sender;
 
@@ -48,7 +48,7 @@ pub fn start(
     params: VideoParams,
     endpoint: Arc<Endpoint>,
     recipients: sender::Recipients,
-) -> Result<VideoHandle, String> {
+) -> Result<VideoHandle, StartFailure> {
     let pace_mbps = params.pace_mbps;
     crate::pipeline::start(params, pace_mbps, endpoint, recipients, encode_loop)
 }
@@ -156,7 +156,7 @@ fn encode_loop(thread: EncodeThread<VideoParams>) {
             v
         }
         Err(e) => {
-            let _ = ready.send(Err(e));
+            let _ = ready.send(Err(e.into()));
             return;
         }
     };

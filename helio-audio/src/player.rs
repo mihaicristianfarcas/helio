@@ -10,6 +10,15 @@
 //! lowest fill over half a second stays well above the target, the excess is
 //! dropped. That also absorbs the drift between the host's and this device's
 //! sample clocks.
+//!
+//! The output is opened on the player's own thread, not the caller's: the
+//! caller is the client's network thread, which must keep reading the
+//! stream, and an output whose sound system does not answer waits 3 s before
+//! giving up (`cpal_out::open`, `wasapi::open_output`), long enough for the
+//! picture to freeze and the client to take the host for gone. Audio that
+//! arrived while the output opened is dropped, so playback starts at the
+//! target latency rather than behind it; Moonlight has no such backlog, as
+//! it starts its audio renderer before the stream.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -142,16 +151,20 @@ pub trait Output: Send {}
 pub struct Player {
     tx: Sender<AudioPacket>,
     stop: Arc<AtomicBool>,
+    /// The output is open (the thread is past `open`).
+    opened: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     counters: Arc<Counters>,
 }
 
 impl Player {
     /// Start playing `channels`-channel audio through the output `open`
-    /// makes from a [`Feeder`].
+    /// makes from a [`Feeder`]. Returns at once: the output opens on the
+    /// player's thread, which says in the log whether it plays; until it
+    /// does, and for good if it cannot, [`Player::push`] drops packets.
     pub fn start(
         channels: u8,
-        open: impl FnOnce(Feeder) -> Result<Box<dyn Output>, String>,
+        open: impl FnOnce(Feeder) -> Result<Box<dyn Output>, String> + Send + 'static,
     ) -> Result<Player, String> {
         let ch = channels as usize;
         let decoder = Decoder::new(channels)?;
@@ -164,19 +177,38 @@ impl Player {
             primed: false,
             counters: counters.clone(),
         };
-        let output = open(feeder)?;
         let (tx, rx) = crossbeam_channel::bounded::<AudioPacket>(256);
         let stop = Arc::new(AtomicBool::new(false));
+        let opened = Arc::new(AtomicBool::new(false));
         let thread = {
-            let (stop, counters) = (stop.clone(), counters.clone());
+            let (stop, opened, counters) = (stop.clone(), opened.clone(), counters.clone());
             std::thread::Builder::new()
                 .name("helio-audio".into())
-                .spawn(move || decode_loop(rx, decoder, producer, output, stop, counters))
+                .spawn(move || {
+                    let output = match open(feeder) {
+                        Ok(output) => {
+                            tracing::info!(channels, "audio playing");
+                            output
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "no audio");
+                            return;
+                        }
+                    };
+                    opened.store(true, Ordering::Relaxed);
+                    // What came while the output opened would only put
+                    // playback behind.
+                    while rx.try_recv().is_ok() {}
+                    // Stopped while opening: `decode_loop` sees it at once
+                    // and closes the output.
+                    decode_loop(rx, decoder, producer, output, stop, counters)
+                })
                 .map_err(|e| e.to_string())?
         };
         Ok(Player {
             tx,
             stop,
+            opened,
             thread: Some(thread),
             counters,
         })
@@ -213,7 +245,11 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.thread.take() {
+        let Some(t) = self.thread.take() else { return };
+        // A thread still opening its output is left to end on its own, as
+        // soon as the output opens: joining it would hold the caller, the
+        // network thread, for as long as the output takes to open.
+        if self.opened.load(Ordering::Relaxed) || t.is_finished() {
             let _ = t.join();
         }
     }
@@ -419,5 +455,75 @@ mod tests {
             pcm.iter().any(|v| v.abs() > 0.01),
             "played audio after priming"
         );
+    }
+
+    /// `n` packets of a tone as the network hands them over, numbered on
+    /// from where `pack` left off.
+    fn tone_packets(enc: &mut Encoder, pack: &mut AudioPacketizer, n: u32) -> Vec<AudioPacket> {
+        let tone: Vec<f32> = (0..FRAME_SAMPLES * 2)
+            .map(|i| ((i / 2) as f32 * 0.06).sin() * 0.4)
+            .collect();
+        let mut depack = AudioDepacketizer::new();
+        let (mut buf, mut out) = ([0u8; 1500], Vec::new());
+        for i in 0..n {
+            let len = enc.encode(&tone, &mut buf).unwrap();
+            for d in pack.push(&buf[..len], i * 5000) {
+                depack.push(&d, &mut out);
+            }
+        }
+        out
+    }
+
+    /// An output that opens when `release` is sent to (or after 5 s).
+    fn slow_output(
+        opening: crossbeam_channel::Receiver<()>,
+    ) -> impl FnOnce(Feeder) -> Result<Box<dyn Output>, String> + Send + 'static {
+        move |_feeder| {
+            let _ = opening.recv_timeout(Duration::from_secs(5));
+            Ok(Box::new(Null))
+        }
+    }
+
+    #[test]
+    fn starting_and_stopping_do_not_wait_for_the_output_to_open() {
+        let (release, opening) = crossbeam_channel::bounded(1);
+        let started = Instant::now();
+        let player = Player::start(2, slow_output(opening)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1), "start waited");
+        let stopped = Instant::now();
+        drop(player);
+        assert!(stopped.elapsed() < Duration::from_secs(1), "drop waited");
+        let _ = release.send(());
+    }
+
+    #[test]
+    fn audio_from_before_the_output_opened_is_not_played() {
+        let (release, opening) = crossbeam_channel::bounded(1);
+        let player = Player::start(2, slow_output(opening)).unwrap();
+        let mut enc = Encoder::new(2, 96_000).unwrap();
+        let mut pack = AudioPacketizer::new();
+        for p in tone_packets(&mut enc, &mut pack, 8) {
+            player.push(p);
+        }
+        release.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(player.stats().decoded, 0, "played what came while opening");
+        for p in tone_packets(&mut enc, &mut pack, 8) {
+            player.push(p);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(player.stats().decoded, 8);
+    }
+
+    #[test]
+    fn an_output_that_cannot_open_leaves_a_player_that_drops_packets() {
+        let player = Player::start(2, |_| Err("no device".to_string())).unwrap();
+        let mut enc = Encoder::new(2, 96_000).unwrap();
+        let mut pack = AudioPacketizer::new();
+        for p in tone_packets(&mut enc, &mut pack, 8) {
+            player.push(p);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(player.stats().decoded, 0);
     }
 }

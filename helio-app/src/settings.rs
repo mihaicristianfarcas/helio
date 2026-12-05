@@ -200,8 +200,10 @@ impl HelioApp {
                                 asking to pair are a click away. The host itself runs either way.",
                             if cfg!(target_os = "macos") {
                                 "menu bar"
-                            } else {
+                            } else if cfg!(windows) {
                                 "notification area"
+                            } else {
+                                "system tray"
                             }
                         )
                         .into(),

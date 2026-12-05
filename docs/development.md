@@ -565,8 +565,8 @@ what they do not.
   on Apple's icon grid. `cargo run -p helio-app --example make-icon --
   OUTDIR` draws every other icon from it: the macOS iconset (`AppIcon`, for
   the app and Helio Host's helper alike), the Windows `.ico`, the Linux
-  icon theme's sizes (`hicolor/`), the host's menu bar mark (`tray.png`,
-  `tray@2x.png`), the h alone for the welcome page (`mark.svg`, tinted with
+  icon theme's sizes (`hicolor/`, which a Linux panel's tray icon also
+  shows), the host's menu bar mark (`tray.png`, `tray@2x.png`), the h alone for the welcome page (`mark.svg`, tinted with
   the text's colour) and the site's `helio.svg` (favicon and logo, for the
   `landing-page` branch). Everything but the iconset and the site's file is
   committed in `helio-app/assets/`; after changing the source, refresh it

@@ -146,7 +146,12 @@ pub fn open(show: Show, cx: &mut App) {
             Show::Updates => app.show_updates(false, cx),
         }
         helio_ui::set_window_visible(window, true);
-        window.activate_window();
+        // On Linux set_window_visible brings the window to the front itself,
+        // with the tray panel's activation token when it gave one: a second
+        // request, without it, would follow and be refused.
+        if !cfg!(target_os = "linux") {
+            window.activate_window();
+        }
         cx.activate(true);
     });
 }
@@ -169,9 +174,18 @@ pub fn update_news(cx: &mut App) {
     }
 }
 
+/// How long an app started at login with hosting on waits for something to
+/// show its icon before it quits. A Linux desktop starts the login items
+/// before its panel: on Ubuntu 24.04 (GNOME 46) the shell's extensions,
+/// the tray among them, came up about 6 s after the login items started,
+/// on a Ryzen 3 5300U laptop. Five times that leaves room for a slower
+/// sign-in.
+const PANEL_GRACE: Duration = Duration::from_secs(30);
+
 /// Started at login (`--background`): with hosting on, only the host's
 /// icon, in the menu bar (no Dock tile until the window opens); off, there
-/// is nothing to show and the app quits.
+/// is nothing to show and the app quits. So does an app whose icon nothing
+/// shows by [`PANEL_GRACE`] (a Linux desktop without a tray).
 pub fn stay_in_background(hosting: Entity<Hosting>, cx: &mut App) {
     helio_ui::desktop::hide_from_dock();
     // Hosting's first answer decides; later ones change nothing here.
@@ -185,6 +199,21 @@ pub fn stay_in_background(hosting: Entity<Hosting>, cx: &mut App) {
         if !state.enabled() && cx.windows().is_empty() {
             tracing::info!("started in the background with hosting off: quitting");
             cx.quit();
+        } else if state.enabled() && !crate::host::tray::HostIcon::shown(cx) {
+            // One look, at the deadline: the panel registers the icon
+            // whenever it comes up, and only its absence then matters.
+            cx.spawn(async |cx| {
+                cx.background_executor().timer(PANEL_GRACE).await;
+                cx.update(|cx| {
+                    if !crate::host::tray::HostIcon::shown(cx) && cx.windows().is_empty() {
+                        tracing::info!(
+                            "started in the background, and nothing shows the icon: quitting"
+                        );
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
         }
     };
     decide(&hosting, cx);
@@ -409,17 +438,15 @@ impl HelioApp {
             (Some(link), None) => {
                 let hosting = self.hosting.clone();
                 let host = cx.new(|cx| HostPages::new(link, hosting, window, cx));
-                cx.observe(&host, |this, host, cx| {
+                cx.observe_in(&host, window, |this, host, window, cx| {
                     // The host's own id, for the Hosts list to leave out.
-                    let own = host
-                        .read(cx)
-                        .snapshot()
-                        .status
-                        .as_ref()
-                        .map(|s| s.id.clone());
+                    let status = host.read(cx).snapshot().status.as_ref();
+                    let own = status.map(|s| s.id.clone());
+                    let streaming = status.is_some_and(|s| s.session.is_some());
                     if this.model.set_own(own) {
                         this.model.rebuild();
                     }
+                    this.host_session_changed(streaming, window, cx);
                     cx.notify();
                 })
                 .detach();
@@ -433,6 +460,7 @@ impl HelioApp {
                 // never one to play from here, and it goes on announcing
                 // itself for a moment after hosting goes off.
                 self.host = None;
+                self.host_session_changed(false, window, cx);
                 if matches!(self.page, Page::Host(_)) {
                     self.page = Page::Hosting;
                 }
@@ -1072,6 +1100,7 @@ impl Render for HelioApp {
             .children(sidebar_divider)
             .children(menu)
             .children(sheet)
+            .children(helio_ui::resize_handles(window))
             .children(helio_ui::caption_buttons(window, t))
     }
 }
