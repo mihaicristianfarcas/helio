@@ -301,6 +301,11 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// How far what scrolls inside this element fades toward its top and
+    /// bottom edges at most (Helio): toward each edge as far as it is
+    /// scrolled from it, up to this length.
+    pub fade: Option<Pixels>,
+
     /// The grid columns of this element
     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<GridTemplate>,
@@ -679,7 +684,7 @@ impl Style {
                     (false, false) => Bounds::from_corners(min, max),
                 };
 
-                Some(ContentMask { bounds })
+                Some(ContentMask::new(bounds))
             }
         }
     }
@@ -809,6 +814,7 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            fade: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

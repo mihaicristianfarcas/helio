@@ -8,12 +8,12 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    canvas, div, point, prelude::*, px, quad, size, App, BorderStyle, Bounds, DispatchPhase,
+    canvas, div, point, prelude::*, px, quad, size, App, BorderStyle, Bounds, DispatchPhase, Div,
     ElementId, FocusHandle, HitboxBehavior, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollHandle, Window,
+    MouseUpEvent, Pixels, ScrollHandle, Stateful, Window,
 };
 
-use crate::theme::{rgba, Theme};
+use crate::theme::{rgba, Metrics, Theme};
 
 thread_local! {
     /// The keyboard moved the focus last (Tab, the arrows), not a click:
@@ -269,9 +269,10 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
     .w(px(13.0))
 }
 
-/// A scroll area filling what is left, with its bar beside it.
+/// A scroll area filling what is left, with its bar beside it; what
+/// scrolls fades out toward an edge with more beyond it.
 pub fn scrolled(
-    area: impl IntoElement,
+    area: Stateful<Div>,
     bar: impl Into<ElementId>,
     scroll: &ScrollHandle,
     t: Theme,
@@ -280,7 +281,7 @@ pub fn scrolled(
         .flex_1()
         .min_h_0()
         .relative()
-        .child(area)
+        .child(area.fade_y(px(Metrics::EDGE_FADE)))
         .child(scrollbar(bar, scroll, t))
 }
 

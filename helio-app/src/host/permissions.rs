@@ -347,6 +347,7 @@ impl HostPages {
                     .flex_shrink(1.0)
                     .min_h_0()
                     .overflow_y_scroll()
+                    .fade_y(px(helio_ui::Metrics::EDGE_FADE))
                     .child(list),
             )
             .child(

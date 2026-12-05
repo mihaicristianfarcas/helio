@@ -8,7 +8,8 @@
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
 use crate::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, Edges, Element, EntityId,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, EdgeFade, Edges, Element,
+    EntityId,
     FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     Overflow, Pixels, Point, ScrollDelta, ScrollWheelEvent, Size, Style, StyleRefinement, Styled,
     Window, point, px, size,
@@ -973,6 +974,28 @@ impl StateInner {
             })
     }
 
+    /// The fade `Styled::fade_y` asks of the list (Helio): toward each edge
+    /// over as far as the items go on past it, up to `length`.
+    fn edge_fade(
+        &self,
+        scroll_top: &ListOffset,
+        bounds: Bounds<Pixels>,
+        length: Pixels,
+    ) -> EdgeFade<Pixels> {
+        let summary = self.items.summary();
+        let padding = self.last_padding.unwrap_or_default();
+        let scroll_max =
+            (summary.height + padding.top + padding.bottom - bounds.size.height).max(px(0.));
+        let above = self.scroll_top(scroll_top);
+        // Items not measured yet may be below: the bottom fades in full.
+        let below = if summary.has_unknown_height {
+            length
+        } else {
+            scroll_max - above
+        };
+        EdgeFade::scrolled(bounds.top(), bounds.bottom(), above, below, length)
+    }
+
     fn scroll_top(&self, logical_scroll_top: &ListOffset) -> Pixels {
         let (start, ..) = self.items.find::<ListItemSummary, _>(
             (),
@@ -1282,7 +1305,7 @@ impl StateInner {
                 let mut item_origin = bounds.origin + Point::new(px(0.), padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
                 for item in &mut layout_response.item_layouts {
-                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.with_content_mask(Some(ContentMask::new(bounds)), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
                     });
 
@@ -1613,7 +1636,17 @@ impl Element for List {
             }
         });
 
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        let mask = match style.fade {
+            Some(length) => ContentMask::new(bounds).fading(self.state.0.borrow().edge_fade(
+                &scroll_top,
+                bounds,
+                length,
+            )),
+            None => ContentMask::new(bounds),
+        };
+        window.with_content_mask(Some(mask), |window| {
             for item in &mut prepaint.layout.item_layouts {
                 item.element.paint(window, cx);
             }

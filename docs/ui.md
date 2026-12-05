@@ -20,8 +20,9 @@ action on a page. Light and dark follow the system
   fades in 140 ms, rising a few points; a width eases in 100 ms; both eased
   out, cubic; `Glide`, the sliding pill), the keyboard (`focus`: Tab order,
   the ring shown only after a key moved the focus, arrows in groups, the
-  scroll bar), the window's parts (`chrome`: sidebar, rows, pages), one
-  line-icon family (24×24, 1.75 pt round strokes), the controls (buttons,
+  scroll bar, and what scrolls fading out over 20 points toward an edge it
+  goes on past: `scrolled`, `Metrics::EDGE_FADE`), the window's parts
+  (`chrome`: sidebar, rows, pages), one line-icon family (24×24, 1.75 pt round strokes), the controls (buttons,
   icon buttons, switch, segmented control, select menu, slider, stepper,
   text field with IME, menus, sheets, cards and setting rows, choice rows,
   chips, status dots, spinner, keycaps, stats, notices; the spinner is the

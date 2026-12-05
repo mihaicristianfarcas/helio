@@ -748,6 +748,16 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Fades what scrolls inside this element out toward its top and bottom
+    /// edges (Helio): toward each edge over as far as the content is
+    /// scrolled from it, up to `length`, so the fade comes in as the content
+    /// leaves the edge and is gone where nothing is beyond it. For a
+    /// scrolling `div` or a `list`.
+    fn fade_y(mut self, length: crate::Pixels) -> Self {
+        self.style().fade = Some(length);
+        self
+    }
+
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
         self.style().grid_cols = Some(GridTemplate {
