@@ -286,8 +286,8 @@ SessionEnd / client silent / pipeline died ─▶ release keys ─▶ stop video
 A session is acked only once its pipeline runs, so the client never waits
 on a session that cannot start. A client that goes quiet keeps its session
 (and its display) for 20 seconds: coming back within that resumes the
-stream. After a session, the host keeps the virtual display for a minute for
-a client coming back.
+stream. After a session, a Windows host keeps the virtual display for a
+minute for a client coming back (`LINGER` in `helio-host/src/platform.rs`).
 
 ## Where to read next
 

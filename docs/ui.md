@@ -93,7 +93,10 @@ display makes the desktop move and rescale windows. When the session ends,
 the window takes back the size it held for 2 s before the session (the
 host's status, which says a session began, is read every second), 450 ms
 after the end, once the desktop has removed the virtual display; a window
-maximized or in full screen is left as it is.
+maximized or in full screen is left as it is. A Windows host keeps its
+virtual display for a minute after the session
+([architecture.md](architecture.md#sessions)): the window keeps its size
+on it, and Windows puts the window back where it was when the display goes.
 
 A sidebar on the glass: **Hosts**; **This computer**; **Agents**
 (**New Session**, the Agents page) and the open **Sessions**; the

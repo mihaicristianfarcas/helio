@@ -274,6 +274,21 @@ Data and logs are in `~/.config/helio-host`.
   scrolled a host.
 - wlroots desktops (Ubuntu 24.04's wlroots portal needs a GPU to share the
   screen, and the container has none).
+- The frame rate a Wayland host reaches with the conversion in bands, on
+  real hardware. The one-core conversion was measured on a laptop (16.0 ms
+  on its Ryzen 3 5300U), and CI compares a banded picture with a one-pass
+  one byte for byte, but PipeWire on that laptop linked no stream when the
+  fix was ready (the WirePlumber case under [Under Wayland](#under-wayland)).
+- The window's size after a session a GNOME host held: the session could
+  not start there, for the same reason. On a Windows host the window kept
+  its size.
+- The tray icon on KDE's, XFCE's, Cinnamon's and MATE's panels: it ran on
+  Ubuntu 24.04's GNOME 46 with the AppIndicator extension (the icon, its
+  menu, Open Helio, Quit Helio, the window closed to the icon). A double
+  click bringing a minimized window to the front with the panel's token has
+  not run with a real click.
+- **Open at login** at a real login: GLib on Ubuntu 24.04 reads the entry
+  Helio writes, and no login has started Helio from it yet.
 
 ## Not built yet
 
