@@ -4,16 +4,139 @@
 //! click hides it, as in macOS, and a click on a button leaves the keyboard
 //! where it was. What the keyboard moves to is scrolled into view. And the
 //! scroll areas' bars, which GPUI does not draw.
+//!
+//! GPUI keeps the order Tab goes in (`Window::focus_next`) but binds no key
+//! to it: Tab and ⇧Tab are [`FocusNext`] and [`FocusPrevious`] here, for the
+//! window's root to handle with [`tab`], which keeps them inside a sheet
+//! while one is open. Return and Space click what has the focus: GPUI does
+//! that for any element with a click handler that tracks a focus handle
+//! (`div.rs`, on the key's release), which [`pressable`] gives a card, a row
+//! or a link.
 
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    canvas, div, point, prelude::*, px, quad, size, App, BorderStyle, Bounds, DispatchPhase, Div,
-    ElementId, FocusHandle, HitboxBehavior, KeyDownEvent, List, ListState, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Stateful, Window,
+    actions, canvas, div, point, prelude::*, px, quad, size, App, BorderStyle, Bounds,
+    DispatchPhase, Div, ElementId, FocusHandle, HitboxBehavior, KeyBinding, KeyDownEvent, List,
+    ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Stateful,
+    Window,
 };
 
 use crate::theme::{rgba, Metrics, Theme};
+
+actions!(helio_ui, [FocusNext, FocusPrevious]);
+
+/// The most stops [`tab`] passes looking for one inside a sheet: more than
+/// any page has (Settings → Video, the longest, has about 30), so it only
+/// ends a search for a sheet that has none.
+const MOST_STOPS: usize = 256;
+
+/// Tab and ⇧Tab, everywhere (a text field's too: it binds neither).
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+    ]);
+}
+
+/// Tab (⇧Tab, `back`): the focus to the next stop (the one before), its
+/// ring shown. `within`: a sheet's handle, while one is open; the focus
+/// goes round the stops inside it, never to the page under it.
+pub fn tab(back: bool, within: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
+    let mut first = None;
+    for _ in 0..MOST_STOPS {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        let now = window.focused(cx);
+        if within.is_none_or(|w| w.contains_focused(window, cx)) {
+            break;
+        }
+        // Round every stop once, and none was inside.
+        if now.is_none() || first.is_some() && first == now {
+            break;
+        }
+        first = first.or(now);
+    }
+    keyboard_moved();
+    window.refresh();
+}
+
+/// Something clicked that is not one of the controls (a card, a row, a
+/// link): a stop for Tab with `focus`, its ring when `ring`, `radius` round
+/// and `outset` outside its edge. Its click handler is what Return and Space
+/// do.
+pub fn pressable(
+    el: Stateful<Div>,
+    focus: &FocusHandle,
+    ring: bool,
+    t: Theme,
+    radius: f32,
+    outset: f32,
+) -> Stateful<Div> {
+    el.track_focus(focus)
+        .relative()
+        .when(ring, |d| d.child(focus_ring(t, radius, outset)))
+}
+
+/// Something clicked that is not one of the controls and keeps no focus
+/// handle of its own (a link, a chip, a round send button), as a button:
+/// a stop for Tab under `key`, its ring `radius` round and `outset` outside
+/// its edge, Return and Space its click, and a click leaving the keyboard
+/// where it was. `reachable` is false while it can not be clicked (Tab
+/// passes it by).
+#[derive(IntoElement)]
+pub struct Reachable {
+    key: String,
+    el: Stateful<Div>,
+    t: Theme,
+    radius: f32,
+    outset: f32,
+    reachable: bool,
+}
+
+pub fn reachable(
+    key: impl Into<String>,
+    el: Stateful<Div>,
+    t: Theme,
+    radius: f32,
+    outset: f32,
+) -> Reachable {
+    Reachable {
+        key: key.into(),
+        el,
+        t,
+        radius,
+        outset,
+        reachable: true,
+    }
+}
+
+impl Reachable {
+    pub fn when_reachable(mut self, reachable: bool) -> Self {
+        self.reachable = reachable;
+        self
+    }
+}
+
+impl RenderOnce for Reachable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.reachable {
+            return self.el;
+        }
+        let focus = focus_handle(format!("{}-focus", self.key), window, cx);
+        let ring = ringed(&focus, window);
+        self.el
+            .relative()
+            .track_focus(&focus)
+            .on_mouse_down(gpui::MouseButton::Left, keep_focus)
+            .when(ring, |d| {
+                d.child(focus_ring(self.t, self.radius, self.outset))
+            })
+    }
+}
 
 thread_local! {
     /// The keyboard moved the focus last (Tab, the arrows), not a click:

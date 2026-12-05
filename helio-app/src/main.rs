@@ -254,6 +254,14 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(&format!("{cmd}-1"), ShowHosts, None),
         KeyBinding::new(&format!("{cmd}-2"), ShowThisComputer, None),
         KeyBinding::new(&format!("{cmd}-3"), ShowAgents, None),
+        // The settings pages, on from the sidebar's first three in its order.
+        KeyBinding::new(&format!("{cmd}-4"), ShowGeneral, None),
+        KeyBinding::new(&format!("{cmd}-5"), ShowVideo, None),
+        KeyBinding::new(&format!("{cmd}-6"), ShowAudio, None),
+        KeyBinding::new(&format!("{cmd}-7"), ShowInput, None),
+        KeyBinding::new(&format!("{cmd}-8"), ShowAgentSetup, None),
+        KeyBinding::new(&format!("{cmd}-9"), ShowHostingSettings, None),
+        KeyBinding::new(&format!("{cmd}-0"), ShowUpdates, None),
         KeyBinding::new("escape", Dismiss, Some("HelioApp")),
     ]);
     // The menu bar, as a Mac app has it: the app's own menu, then File,

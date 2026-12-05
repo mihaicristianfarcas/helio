@@ -692,8 +692,11 @@ impl HelioApp {
             });
         });
 
+        let (run_focus, run_ring) = self.focusable("agents-run", cx);
+        let (setup_focus, setup_ring) = self.focusable("agents-open-setup", cx);
         let run = div()
             .id("run")
+            .relative()
             .size(px(30.0))
             .flex_none()
             .rounded(px(15.0))
@@ -709,6 +712,8 @@ impl HelioApp {
             .when(can_run, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.opacity(0.85))
+                    .track_focus(&run_focus)
+                    .when(run_ring, |d| d.child(helio_ui::focus_ring(t, 15.0, 2.0)))
                     .on_click(cx.listener(|this, _, window, cx| this.start_chat(window, cx)))
             })
             .tooltip(|_, cx| helio_ui::tooltip("Start (Return). Shift+Return adds a line.", cx));
@@ -726,15 +731,21 @@ impl HelioApp {
                     .child(icon(IconName::Warning, 12.0, t.ink(Ink::ATTENTION)))
                     .child(format!("{}: {}.", short(p), why.trim_end_matches('.')))
                     .child(
-                        div()
-                            .id("open-setup")
-                            .text_color(t.primary)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.8))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_page(Page::Settings(Tab::Agents), cx)
-                            }))
-                            .child("Set it up"),
+                        helio_ui::pressable(
+                            div().id("open-setup"),
+                            &setup_focus,
+                            setup_ring,
+                            t,
+                            Radius::CHIP,
+                            3.0,
+                        )
+                        .text_color(t.primary)
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.8))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.go_by_key(Page::Settings(Tab::Agents), window, cx)
+                        }))
+                        .child("Set it up"),
                     ),
             ),
             _ => None,

@@ -108,8 +108,20 @@ alone: green a stream, or an agent's session at work or connected; amber
 an agent waiting for you; the soft blue a device asking to pair. The
 pages are one stop for Tab, the arrows going up and down them, each shown as
 the keyboard comes to it; each page fades in as it is picked, as the pill
-slides to it. ⌘1, ⌘2 and ⌘3 go to Hosts, This computer and Agents, ⌘,
-to Settings (Ctrl on Windows and Linux).
+slides to it. ⌘1, ⌘2 and ⌘3 go to Hosts, This computer and Agents; ⌘4 to
+⌘0 to General, Video, Audio, Input, Agent setup, Hosting and Updates; ⌘,
+to Settings (Ctrl on Windows and Linux). The keyboard goes with them to
+the page's row in the sidebar, so the arrows go on from there, as they do
+after Escape takes a settings page back to Hosts.
+
+From the keyboard, Tab and ⇧Tab go through everything that can be clicked:
+the controls, the text fields, links, cards and rows. A group is one stop,
+its arrows going through it: the sidebar, the host cards, a choice of
+answers (Setup's, Agent setup's model), a segmented control, an agent
+session's strip of steps. Return or Space clicks what has the keyboard.
+While a sheet is open, Tab goes round what is in it alone; it takes the
+keyboard as it opens and gives it back as it closes. The ring shows only
+after a key moved the keyboard.
 
 On a Mac the menu bar is a Mac app's: **Helio** (About, Check for Updates,
 Settings, Services, Hide, Quit), **File** (Add Host ⌘N, Look for Hosts
@@ -120,6 +132,10 @@ the logs, reporting an issue).
 - **Hosts**: a card per host with its status, this computer's own host left
   out. Hovering says what a click does (Stream, Wake, Pair); the card's "…"
   or a right click has the rest (Steam Big Picture, Wake, Unpair). Under the cards, what a click streams at, and how to change it.
+  From the keyboard the cards are one stop, the arrows going across and
+  down them; ⇧F10 (or the menu key) opens a card's menu, whose items the
+  arrows go through and Return picks, and ⌘⌫ (Ctrl+Backspace) asks to
+  unpair it.
 - **This computer**: while hosting is off, one page (**Overview**) that says
   so, what hosting is, and leads to Settings → Hosting, where the switch
   is. While it is on, the host's pages:
@@ -316,6 +332,9 @@ latest release, for real, as **Install and Restart** does), `updates` (its
 sheet), `menus` (the menu bar and the host's icon's menu, to the log),
 `scroll=DY` (the page under the window's middle scrolled as a touchpad
 scrolls it: 60 events 8 ms apart, DY points each, down when positive),
+`key=KEYS` (keys pressed and let go, as GPUI writes them: `tab`,
+`shift-tab`, `down`, `enter`, `cmd-1`, `shift-f10`; through the key
+bindings to what has the keyboard, as a keyboard sends them),
 `snapshot=PATH`, `close` (the window closes as its button closes it; with
 hosting on, the app stays behind its icon), `quit`,
 `command=on|off|elsewhere|taken|unavailable|busy` (General's Command line

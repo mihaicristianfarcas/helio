@@ -36,7 +36,8 @@ pub use chrome::{
 pub use controls::*;
 pub use focus::{
     arrow_step, clicked, focus_handle, focus_ring, keep_focus, keyboard_focus, keyboard_moved,
-    ringed, scroll_areas, scroll_into_view, scrollbar, scrolled, scrolled_list, Scrolls,
+    pressable, reachable, ringed, scroll_areas, scroll_into_view, scrollbar, scrolled,
+    scrolled_list, tab, FocusNext, FocusPrevious, Reachable, Scrolls,
 };
 pub use icon::{icon, Assets, Icon, IconName};
 pub use markdown::markdown;
@@ -49,7 +50,7 @@ static UI_FONT: OnceLock<SharedString> = OnceLock::new();
 static MONO_FONT: OnceLock<SharedString> = OnceLock::new();
 
 /// Once, when the app starts, before a window opens: fonts, the text field's
-/// keys, and how GPUI blends over glass (`glass::blend_alpha_over`).
+/// keys and Tab's, and how GPUI blends over glass (`glass::blend_alpha_over`).
 pub fn init(cx: &mut App) {
     glass::blend_alpha_over();
     let names: std::collections::HashSet<String> =
@@ -97,6 +98,7 @@ pub fn init(cx: &mut App) {
     let _ = UI_FONT.set(ui);
     let _ = MONO_FONT.set(mono);
     text_field::bind_keys(cx);
+    focus::bind_keys(cx);
 }
 
 pub fn ui_font() -> SharedString {

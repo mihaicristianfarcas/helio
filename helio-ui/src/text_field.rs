@@ -43,8 +43,6 @@ actions!(
         Enter,
         Newline,
         Escape,
-        Tab,
-        TabBack,
         ShowCharacterPalette,
     ]
 );
@@ -88,8 +86,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("escape", Escape, c),
-        KeyBinding::new("tab", Tab, c),
-        KeyBinding::new("shift-tab", TabBack, c),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([
@@ -488,14 +484,6 @@ impl TextField {
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(FieldEvent::Cancel);
-    }
-
-    fn tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_next(cx);
-    }
-
-    fn tab_back(&mut self, _: &TabBack, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_prev(cx);
     }
 
     fn show_character_palette(
@@ -1091,7 +1079,8 @@ impl RenderOnce for Field {
                 format!("field-{}", self.field.entity_id()).into(),
             ))
             .key_context(CONTEXT)
-            .track_focus(&f.focus)
+            // Tab reaches it, unless it is disabled.
+            .track_focus(&f.focus.clone().tab_stop(!disabled))
             .when(!disabled, |d| d.cursor(CursorStyle::IBeam))
             .on_action(window.listener_for(&entity, TextField::backspace))
             .on_action(window.listener_for(&entity, TextField::backspace_word))
@@ -1118,8 +1107,6 @@ impl RenderOnce for Field {
             .on_action(window.listener_for(&entity, TextField::enter))
             .on_action(window.listener_for(&entity, TextField::newline))
             .on_action(window.listener_for(&entity, TextField::escape))
-            .on_action(window.listener_for(&entity, TextField::tab))
-            .on_action(window.listener_for(&entity, TextField::tab_back))
             .on_action(window.listener_for(&entity, TextField::show_character_palette))
             .on_mouse_down(
                 MouseButton::Left,
