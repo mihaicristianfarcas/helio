@@ -40,6 +40,12 @@ port (TCP 47801) serves the local network only: the host closes a
 connection from anything but a private (on IPv6, unique local),
 link-local or loopback address, or Tailscale's 100.64.0.0/10.
 
+**Announced on the local network.** Anyone on the host's network can read
+what its mDNS record says: its name, short id and ports, its system and a
+Linux host's distribution, and its adapters' hardware addresses, to wake it
+by ([docs/networking.md](docs/networking.md#ports)). No key or secret is in
+it.
+
 **Finding the host across the internet.** With internet access on, the
 host publishes its public addresses on the BitTorrent Mainline DHT, and
 clients publish theirs when they connect

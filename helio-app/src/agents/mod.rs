@@ -809,7 +809,7 @@ impl HelioApp {
                     i.name.clone(),
                     p.key.clone(),
                     i.pairing_address(),
-                    i.is_mac(),
+                    i.system(),
                 ))
             })
             .collect();
@@ -828,7 +828,7 @@ impl HelioApp {
             .into_any_element();
         }
         rows(
-            persons.into_iter().map(|(name, key, address, mac)| {
+            persons.into_iter().map(|(name, key, address, system)| {
                 let allowed = agent.iter().any(|(_, k)| *k == key);
                 let control: AnyElement = if allowed {
                     chip("Allowed", t.ink(Ink::FRESH), t).into_any_element()
@@ -854,15 +854,7 @@ impl HelioApp {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(icon(
-                        if mac {
-                            IconName::Laptop
-                        } else {
-                            IconName::Monitor
-                        },
-                        18.0,
-                        t.secondary,
-                    ))
+                    .child(icon(system.icon(), 18.0, t.secondary))
                     .child(helio_ui::label_stack(
                         name,
                         Some(if allowed {

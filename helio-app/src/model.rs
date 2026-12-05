@@ -47,6 +47,49 @@ pub struct Paired {
     pub local_address: Option<String>,
     /// It announced how to wake it.
     pub can_wake: bool,
+    /// Its system as it last announced it ("windows", "macos", "linux"), and
+    /// a Linux host's distribution ("ubuntu"); empty if it never did.
+    pub os: String,
+    pub distro: String,
+}
+
+/// The system a host runs, which its card and rows show the mark of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    Windows,
+    Mac,
+    Ubuntu,
+    /// Any other Linux distribution, or one that did not say which.
+    Linux,
+    /// A host that did not say (one paired by hand and not seen since).
+    Unknown,
+}
+
+impl System {
+    /// From what the host announces: its `os` and, on Linux, its
+    /// distribution (os-release's `ID`). Ubuntu's own flavours share its
+    /// `ID`; others built on it (Linux Mint, Pop!_OS) have their own, and
+    /// show as Linux.
+    pub fn of(os: &str, distro: &str) -> System {
+        match (os, distro) {
+            ("windows", _) => System::Windows,
+            ("macos", _) => System::Mac,
+            ("linux", "ubuntu") => System::Ubuntu,
+            ("linux", _) => System::Linux,
+            _ => System::Unknown,
+        }
+    }
+
+    pub fn icon(self) -> helio_ui::IconName {
+        use helio_ui::IconName;
+        match self {
+            System::Windows => IconName::Windows,
+            System::Mac => IconName::Apple,
+            System::Ubuntu => IconName::Ubuntu,
+            System::Linux => IconName::Linux,
+            System::Unknown => IconName::Monitor,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,9 +109,14 @@ impl Item {
         self.paired.is_some()
     }
 
-    /// A Mac running Helio Host (known while it is on the network).
-    pub fn is_mac(&self) -> bool {
-        self.found.as_ref().is_some_and(|f| f.os == "macos")
+    /// The system it runs: as it announces it on the network now, else as
+    /// it last did.
+    pub fn system(&self) -> System {
+        match (&self.found, &self.paired) {
+            (Some(f), _) if !f.os.is_empty() => System::of(&f.os, &f.distro),
+            (_, Some(p)) => System::of(&p.os, &p.distro),
+            _ => System::Unknown,
+        }
     }
 
     /// Paired, and it announced how to wake it.
@@ -143,6 +191,9 @@ fn split(address: &str) -> Option<(String, u16)> {
 /// `hosts-sample`: one card of each thing a host can say at rest, in the
 /// page's own order, on the documentation's addresses.
 fn sample_hosts() -> Vec<Item> {
+    // The Linux host is an Ubuntu one, the distribution with a mark of its
+    // own.
+    let distro = |os: &str| if os == "linux" { "ubuntu" } else { "" };
     let host =
         |name: &str, os: &str, address: IpAddr, paired: bool, online: bool, can_wake: bool| {
             let id = format!("{name}-sample");
@@ -156,6 +207,8 @@ fn sample_hosts() -> Vec<Item> {
                     address: join(address, pair::DEFAULT_PAIRING_PORT - 1),
                     local_address: None,
                     can_wake,
+                    os: os.into(),
+                    distro: distro(os).into(),
                 }),
                 found: online.then(|| Discovered {
                     name: name.into(),
@@ -163,6 +216,7 @@ fn sample_hosts() -> Vec<Item> {
                     address,
                     port: pair::DEFAULT_PAIRING_PORT - 1,
                     os: os.into(),
+                    distro: distro(os).into(),
                     pairing_port: pair::DEFAULT_PAIRING_PORT,
                     wake: Vec::new(),
                     paired,
@@ -372,6 +426,8 @@ impl Model {
                         address: h.address.clone(),
                         local_address: h.local_address.clone(),
                         can_wake: !h.wake.is_empty(),
+                        os: h.os.clone(),
+                        distro: h.distro.clone(),
                     }),
                     id,
                 }
@@ -583,7 +639,8 @@ mod tests {
             .iter()
             .any(|h| h.is_paired() && h.online == Some(true)));
         assert!(hosts.iter().any(|h| h.offline_but_wakeable()));
-        assert!(hosts.iter().any(|h| h.is_mac()));
+        assert!(hosts.iter().any(|h| h.system() == System::Mac));
+        assert!(hosts.iter().any(|h| h.system() == System::Ubuntu));
         assert!(hosts.iter().any(|h| !h.is_paired()));
     }
 
@@ -614,11 +671,35 @@ mod tests {
                 address: address.into(),
                 local_address: local.map(Into::into),
                 can_wake: true,
+                os: String::new(),
+                distro: String::new(),
             }),
             found: None,
             online: Some(false),
             pairing_at: None,
         }
+    }
+
+    #[test]
+    fn a_hosts_mark_is_its_system_as_found_else_as_kept() {
+        assert_eq!(System::of("linux", "ubuntu"), System::Ubuntu);
+        assert_eq!(System::of("linux", "fedora"), System::Linux);
+        assert_eq!(System::of("linux", ""), System::Linux);
+        assert_eq!(System::of("windows", ""), System::Windows);
+        assert_eq!(System::of("", ""), System::Unknown);
+        let mut item = paired("192.168.1.30:47800", None);
+        assert_eq!(item.system(), System::Unknown);
+        if let Some(p) = item.paired.as_mut() {
+            p.os = "linux".into();
+            p.distro = "ubuntu".into();
+        }
+        // Asleep, it keeps the mark it last announced.
+        assert_eq!(item.system(), System::Ubuntu);
+        item.found = sample_hosts()
+            .into_iter()
+            .find(|h| h.name == "gaming-pc")
+            .and_then(|h| h.found);
+        assert_eq!(item.system(), System::Windows);
     }
 
     #[test]

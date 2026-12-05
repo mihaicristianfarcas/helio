@@ -636,15 +636,7 @@ impl HelioApp {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(icon(
-                        if item.is_mac() {
-                            IconName::Laptop
-                        } else {
-                            IconName::Monitor
-                        },
-                        18.0,
-                        t.secondary,
-                    ))
+                    .child(icon(item.system().icon(), 18.0, t.secondary))
                     .child(helio_ui::label_stack(
                         item.name.clone(),
                         Some(state.into()),

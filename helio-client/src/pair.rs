@@ -31,6 +31,9 @@ pub struct Discovered {
     pub port: u16,
     /// "windows", "macos" or "linux".
     pub os: String,
+    /// A Linux host's distribution, os-release's `ID` ("ubuntu"); empty
+    /// elsewhere, or from a host that does not say.
+    pub distro: String,
     pub pairing_port: u16,
     /// Its network adapters, to wake it by.
     pub wake: Vec<helio_pairing::wake::Mac>,
@@ -46,7 +49,7 @@ impl Discovered {
 
 /// Browse the local network for hosts for `timeout`.
 /// Paired hosts found are remembered at their local address, with the
-/// hardware addresses they announce to be woken by.
+/// hardware addresses they announce to be woken by and their system.
 pub fn discover(dir: &Path, timeout: Duration) -> Result<Vec<Discovered>, String> {
     let mut hosts = Hosts::load(dir);
     let known: Vec<(String, String)> = hosts
@@ -65,6 +68,7 @@ pub fn discover(dir: &Path, timeout: Duration) -> Result<Vec<Discovered>, String
                 address,
                 port: f.port,
                 os: f.os,
+                distro: f.distro,
                 pairing_port: f.pairing_port,
                 wake: f.wake,
             })
@@ -75,6 +79,7 @@ pub fn discover(dir: &Path, timeout: Duration) -> Result<Vec<Discovered>, String
         if let Some((_, key)) = known.iter().find(|(id, _)| *id == d.id) {
             let _ = hosts.set_local_address(key, SocketAddr::new(d.address, d.port));
             let _ = hosts.set_wake(key, &d.wake);
+            let _ = hosts.set_system(key, &d.os, &d.distro);
         }
     }
     Ok(out)
@@ -196,6 +201,8 @@ fn pair_as(
         rendezvous_secret: paired.extras.rendezvous_secret.map(hex),
         wan_addresses: Vec::new(),
         wake: Vec::new(),
+        os: String::new(),
+        distro: String::new(),
         x25519,
         mlkem,
         paired_at: SystemTime::now()

@@ -129,8 +129,9 @@ Again ⌘R, Close Window ⌘W), **Edit** (cut, copy and paste in the text
 fields), **View** (the pages), **Window** and **Help** (the documentation,
 the logs, reporting an issue).
 
-- **Hosts**: a card per host with its status, this computer's own host left
-  out. Hovering says what a click does (Stream, Wake, Pair); the card's "…"
+- **Hosts**: a card per host with its system's mark (Windows, Apple,
+  Ubuntu, or Tux for another Linux; a monitor for a host that never said)
+  and its status, this computer's own host left out. Hovering says what a click does (Stream, Wake, Pair); the card's "…"
   or a right click has the rest (Steam Big Picture, Wake, Unpair). Under the cards, what a click streams at, and how to change it.
   From the keyboard the cards are one stop, the arrows going across and
   down them; ⇧F10 (or the menu key) opens a card's menu, whose items the

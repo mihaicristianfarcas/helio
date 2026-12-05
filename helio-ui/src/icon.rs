@@ -9,6 +9,9 @@ use gpui::{prelude::*, px, svg, App, AssetSource, Rgba, SharedString, Window};
 pub enum IconName {
     Activity,
     Agent,
+    /// The systems' marks, for a host's card: Apple's, Ubuntu's, Linux's
+    /// Tux and Windows', drawn as the family's line icons.
+    Apple,
     ArrowRight,
     ArrowUp,
     Bolt,
@@ -37,6 +40,7 @@ pub enum IconName {
     Keyboard,
     Laptop,
     Link,
+    Linux,
     List,
     Lock,
     Message,
@@ -63,15 +67,18 @@ pub enum IconName {
     Stop,
     Trash,
     Type,
+    Ubuntu,
     User,
     Warning,
     WifiOff,
+    Windows,
 }
 
 impl IconName {
-    pub const ALL: [IconName; 59] = [
+    pub const ALL: [IconName; 63] = [
         IconName::Activity,
         IconName::Agent,
+        IconName::Apple,
         IconName::ArrowRight,
         IconName::ArrowUp,
         IconName::Bolt,
@@ -100,6 +107,7 @@ impl IconName {
         IconName::Keyboard,
         IconName::Laptop,
         IconName::Link,
+        IconName::Linux,
         IconName::List,
         IconName::Lock,
         IconName::Message,
@@ -126,15 +134,18 @@ impl IconName {
         IconName::Stop,
         IconName::Trash,
         IconName::Type,
+        IconName::Ubuntu,
         IconName::User,
         IconName::Warning,
         IconName::WifiOff,
+        IconName::Windows,
     ];
 
     pub const fn path(self) -> &'static str {
         match self {
             IconName::Activity => "icons/activity.svg",
             IconName::Agent => "icons/agent.svg",
+            IconName::Apple => "icons/apple.svg",
             IconName::ArrowRight => "icons/arrow-right.svg",
             IconName::ArrowUp => "icons/arrow-up.svg",
             IconName::Bolt => "icons/bolt.svg",
@@ -162,6 +173,7 @@ impl IconName {
             IconName::Key => "icons/key.svg",
             IconName::Keyboard => "icons/keyboard.svg",
             IconName::Laptop => "icons/laptop.svg",
+            IconName::Linux => "icons/linux.svg",
             IconName::Link => "icons/link.svg",
             IconName::List => "icons/list.svg",
             IconName::Lock => "icons/lock.svg",
@@ -189,9 +201,11 @@ impl IconName {
             IconName::Stop => "icons/stop.svg",
             IconName::Trash => "icons/trash.svg",
             IconName::Type => "icons/type.svg",
+            IconName::Ubuntu => "icons/ubuntu.svg",
             IconName::User => "icons/user.svg",
             IconName::Warning => "icons/warning.svg",
             IconName::WifiOff => "icons/wifi-off.svg",
+            IconName::Windows => "icons/windows.svg",
         }
     }
 }
@@ -245,6 +259,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
     Some(match path {
         "icons/activity.svg" => include_bytes!("../assets/icons/activity.svg"),
         "icons/agent.svg" => include_bytes!("../assets/icons/agent.svg"),
+        "icons/apple.svg" => include_bytes!("../assets/icons/apple.svg"),
         "icons/arrow-right.svg" => include_bytes!("../assets/icons/arrow-right.svg"),
         "icons/arrow-up.svg" => include_bytes!("../assets/icons/arrow-up.svg"),
         "icons/bolt.svg" => include_bytes!("../assets/icons/bolt.svg"),
@@ -272,6 +287,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/key.svg" => include_bytes!("../assets/icons/key.svg"),
         "icons/keyboard.svg" => include_bytes!("../assets/icons/keyboard.svg"),
         "icons/laptop.svg" => include_bytes!("../assets/icons/laptop.svg"),
+        "icons/linux.svg" => include_bytes!("../assets/icons/linux.svg"),
         "icons/link.svg" => include_bytes!("../assets/icons/link.svg"),
         "icons/list.svg" => include_bytes!("../assets/icons/list.svg"),
         "icons/lock.svg" => include_bytes!("../assets/icons/lock.svg"),
@@ -299,9 +315,11 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "icons/stop.svg" => include_bytes!("../assets/icons/stop.svg"),
         "icons/trash.svg" => include_bytes!("../assets/icons/trash.svg"),
         "icons/type.svg" => include_bytes!("../assets/icons/type.svg"),
+        "icons/ubuntu.svg" => include_bytes!("../assets/icons/ubuntu.svg"),
         "icons/user.svg" => include_bytes!("../assets/icons/user.svg"),
         "icons/warning.svg" => include_bytes!("../assets/icons/warning.svg"),
         "icons/wifi-off.svg" => include_bytes!("../assets/icons/wifi-off.svg"),
+        "icons/windows.svg" => include_bytes!("../assets/icons/windows.svg"),
         _ => return None,
     })
 }
