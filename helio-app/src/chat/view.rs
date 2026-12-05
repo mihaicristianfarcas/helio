@@ -245,6 +245,7 @@ impl HelioApp {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&chat.scroll)
+                    .fade_y(px(helio_ui::Metrics::EDGE_FADE))
                     .child(
                         div()
                             .w_full()

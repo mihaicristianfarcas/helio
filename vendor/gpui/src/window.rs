@@ -1922,20 +1922,100 @@ pub struct DispatchEventResult {
 pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
     /// The bounds
     pub bounds: Bounds<P>,
+    /// How what is drawn inside fades toward a scroll area's top and bottom
+    /// edges, if it does (Helio: vendor/gpui/PATCHES.md).
+    pub fade: EdgeFade<P>,
+}
+
+impl<P: Clone + Debug + Default + PartialEq> ContentMask<P> {
+    /// A mask of these bounds that fades nothing.
+    pub fn new(bounds: Bounds<P>) -> Self {
+        ContentMask {
+            bounds,
+            fade: EdgeFade::default(),
+        }
+    }
+}
+
+/// What is drawn inside a scroll area fading out toward its top and bottom
+/// edges (Helio): transparent at `top`, opaque from `top_length` below it,
+/// and opaque down to `bottom_length` above `bottom`, transparent there. A
+/// length of zero fades nothing at that edge. Every primitive inside fades
+/// in the shaders, so the fade shows on a translucent window too, which a
+/// gradient drawn over the content could not do.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct EdgeFade<P: Clone + Debug + Default + PartialEq> {
+    /// Where the fade at the top is transparent.
+    pub top: P,
+    /// How far down from `top` it fades.
+    pub top_length: P,
+    /// Where the fade at the bottom is transparent.
+    pub bottom: P,
+    /// How far up from `bottom` it fades.
+    pub bottom_length: P,
+}
+
+impl EdgeFade<Pixels> {
+    /// The fade of a scroll area from `top` to `bottom` whose content goes
+    /// on `above` past its top and `below` past its bottom: toward each
+    /// edge over as much of that as `length` allows.
+    pub fn scrolled(
+        top: Pixels,
+        bottom: Pixels,
+        above: Pixels,
+        below: Pixels,
+        length: Pixels,
+    ) -> Self {
+        EdgeFade {
+            top,
+            top_length: above.clamp(Pixels::ZERO, length),
+            bottom,
+            bottom_length: below.clamp(Pixels::ZERO, length),
+        }
+    }
+
+    /// The fade in the units of a screen with this scale factor.
+    pub fn scale(&self, factor: f32) -> EdgeFade<ScaledPixels> {
+        EdgeFade {
+            top: self.top.scale(factor),
+            top_length: self.top_length.scale(factor),
+            bottom: self.bottom.scale(factor),
+            bottom_length: self.bottom_length.scale(factor),
+        }
+    }
 }
 
 impl ContentMask<Pixels> {
+    /// The mask, fading as `fade` says; where that fades nothing, it keeps
+    /// the fade of the masks it is inside.
+    pub fn fading(self, fade: EdgeFade<Pixels>) -> Self {
+        if fade.top_length > Pixels::ZERO || fade.bottom_length > Pixels::ZERO {
+            ContentMask { fade, ..self }
+        } else {
+            ContentMask::new(self.bounds)
+        }
+    }
+
     /// Scale the content mask's pixel units by the given scaling factor.
     pub fn scale(&self, factor: f32) -> ContentMask<ScaledPixels> {
         ContentMask {
             bounds: self.bounds.scale(factor),
+            fade: self.fade.scale(factor),
         }
     }
 
-    /// Intersect the content mask with the given content mask.
+    /// Intersect the content mask with the given content mask. A mask that
+    /// fades nothing keeps the other's fade: what is inside a fading scroll
+    /// area fades with it.
     pub fn intersect(&self, other: &Self) -> Self {
         let bounds = self.bounds.intersect(&other.bounds);
-        ContentMask { bounds }
+        let fade = if self.fade == EdgeFade::default() {
+            other.fade
+        } else {
+            self.fade
+        };
+        ContentMask { bounds, fade }
     }
 }
 
@@ -2774,8 +2854,10 @@ impl Window {
 
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
+        let mask = self.content_mask();
         ContentMask {
-            bounds: self.cover_bounds(self.content_mask().bounds),
+            bounds: self.cover_bounds(mask.bounds),
+            fade: mask.fade.scale(self.scale_factor()),
         }
     }
 
@@ -3724,11 +3806,11 @@ impl Window {
         self.content_mask_stack
             .last()
             .cloned()
-            .unwrap_or_else(|| ContentMask {
-                bounds: Bounds {
+            .unwrap_or_else(|| {
+                ContentMask::new(Bounds {
                     origin: Point::default(),
                     size: self.viewport_size,
-                },
+                })
             })
     }
 
@@ -4161,6 +4243,7 @@ impl Window {
                 self.next_frame.scene.insert_primitive(Quad {
                     content_mask: ContentMask {
                         bounds: content_mask_bounds,
+                        fade: quad.content_mask.fade,
                     },
                     ..quad
                 });

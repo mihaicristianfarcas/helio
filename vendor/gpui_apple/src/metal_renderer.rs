@@ -7,7 +7,8 @@ use cocoa::{
     quartzcore::AutoresizingMask,
 };
 use gpui::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, PaintSurface, Path, Point,
+    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, EdgeFade, PaintSurface, Path,
+    Point,
     PrimitiveBatch, ScaledPixels, Scene, Size, point, size,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -146,6 +147,8 @@ pub struct PathRasterizationVertex {
     pub st_position: Point<f32>,
     pub color: Background,
     pub bounds: Bounds<ScaledPixels>,
+    /// The path's fade, in a scroll area that fades toward its edges (Helio).
+    pub fade: EdgeFade<ScaledPixels>,
 }
 
 impl MetalRenderer {
@@ -762,6 +765,7 @@ impl MetalRenderer {
                 st_position: v.st_position,
                 color: path.color,
                 bounds: path.bounds.intersect(&path.content_mask.bounds),
+                fade: path.content_mask.fade,
             }));
         }
         let vertex_instance_bindings = writer.write(&vertices)?;

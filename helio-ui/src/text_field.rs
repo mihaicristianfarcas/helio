@@ -1005,7 +1005,7 @@ impl Element for FieldElement {
             ElementInputHandler::new(bounds, self.field.clone()),
             cx,
         );
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.with_content_mask(Some(gpui::ContentMask::new(bounds)), |window| {
             for s in prepaint.selections.drain(..) {
                 window.paint_quad(fill(s, t.accent.opacity(0.35)));
             }

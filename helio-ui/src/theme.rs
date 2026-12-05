@@ -115,6 +115,9 @@ impl Metrics {
     /// Every page's column, so the pages line up as the sidebar moves
     /// between them; what is on a page fills it.
     pub const PAGE: f32 = 700.0;
+    /// How far what scrolls fades out toward an edge with more beyond it,
+    /// at most (`fade_y`): a line of body text and a little.
+    pub const EDGE_FADE: f32 = 20.0;
 }
 
 /// The order floating things paint in over the window (GPUI's `deferred`

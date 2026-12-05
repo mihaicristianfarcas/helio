@@ -10,7 +10,23 @@ They are not members of the workspace: `cargo clippy --workspace` and
 
 ## The patches
 
-None yet.
+Comments name Helio where a patch decides something; the lines that only
+follow on (masks made with `ContentMask::new`, shaders reading the new
+fields) are not marked.
+
+- **What scrolls fades toward its edges** (`gpui`: `window.rs`, `style.rs`,
+  `styled.rs`, `elements/div.rs`, `elements/list.rs`; the shaders of
+  `gpui_apple`, `gpui_wgpu` and `gpui_windows`). `Styled::fade_y(length)`
+  makes a scroll area's content fade out toward its top and bottom edges,
+  each over as far as it goes on past that edge, up to `length`: none at
+  the start, all of it once there is that much more. A `ContentMask`
+  carries an `EdgeFade` (its edges and lengths) beside its bounds, worked
+  out as the area paints, from where it is scrolled to; every primitive's
+  fragment shader multiplies its alpha by it (Metal, WGSL with its WebGL
+  record reader, HLSL; surfaces, the video, do not fade). A mask that
+  fades nothing keeps the fade of the one it is in. GPUI clips content at
+  the mask's edge, and Helio's scroll areas sit on glass: a gradient
+  drawn over the content would tint it.
 
 ## Moving to another revision
 
