@@ -32,7 +32,6 @@ impl HelioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.agents.check_providers();
         let selected = self.agents.settings.provider;
         let providers = self
             .agents
@@ -163,7 +162,7 @@ impl HelioApp {
                                             Ok(()) => "Forgotten.".into(),
                                             Err(e) => e.to_string(),
                                         });
-                                    this.agents.checked = None;
+                                    this.agents.check(vec![p], cx);
                                     cx.notify();
                                 }),
                             ))
@@ -251,6 +250,11 @@ impl HelioApp {
             .flex_col()
             .gap(px(20.0))
             .child(section("Model", t).child(rows(providers, t)))
+            .child(helio_ui::footnote(
+                "Helio looks for Codex, Claude Code and Antigravity CLI as it opens: after \
+                    installing one, quit Helio and open it again.",
+                t,
+            ))
             .child(section(short(p), t).child(rows(needs, t)))
             .when(p == Provider::Openrouter, |d| {
                 d.child(helio_ui::footnote(
