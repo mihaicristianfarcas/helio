@@ -54,6 +54,13 @@ gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "4278
 # off; vendor/ holds the same no-op API under Apache-2.0.
 ztracing = { path = "vendor/ztracing" }
 ztracing_macro = { path = "vendor/ztracing_macro" }
+# GPUI and its renderers, patched for Helio: vendor/gpui/PATCHES.md says what
+# and why, and how to bring them to another revision.
+gpui = { path = "vendor/gpui" }
+gpui_apple = { path = "vendor/gpui_apple" }
+gpui_linux = { path = "vendor/gpui_linux" }
+gpui_wgpu = { path = "vendor/gpui_wgpu" }
+gpui_windows = { path = "vendor/gpui_windows" }
 
 [profile.release]
 lto = true

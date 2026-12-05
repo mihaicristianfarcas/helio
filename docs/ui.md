@@ -260,7 +260,10 @@ keeps its own under `helio_client::logging::logs_dir()`; This computer's
 ## GPUI
 
 GPUI is a git dependency pinned to one Zed revision (in the workspace
-`Cargo.toml`). Its Metal shaders are compiled when the app starts (the
+`Cargo.toml`). Five of its crates are built from patched copies in
+`vendor/`: [vendor/gpui/PATCHES.md](../vendor/gpui/PATCHES.md) says what each
+patch does and why, and how to carry them to another revision
+(`tools/vendor-gpui` copies the crates as Zed has them). Its Metal shaders are compiled when the app starts (the
 `runtime-shaders` feature, on by default), so a build needs only the Command
 Line Tools; the app-bundle scripts compile them ahead of time when Xcode's
 Metal toolchain is installed. `vendor/ztracing*` are no-op stand-ins

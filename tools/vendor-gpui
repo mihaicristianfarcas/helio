@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# Copies GPUI's crates that Helio patches into vendor/, as Zed's revision has
+# them: the revision the workspace Cargo.toml pins, or REV.
+#
+#   tools/vendor-gpui [REV]
+#
+# `cargo vendor`, run in a scratch project that depends on them, writes each
+# crate as it would publish it, its manifest with nothing taken from Zed's
+# workspace. The copy leaves out what only Zed's own builds use (examples,
+# tests, benches, docs, and their targets in the manifest), and names the
+# crates of Zed's workspace it depends on by Zed's git revision, where
+# `cargo vendor` names them by a path: the workspace's [patch] section then
+# puts the patched copies in their place.
+#
+# It overwrites the patches (vendor/gpui/PATCHES.md is kept, and says how to
+# carry them to another revision).
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+ZED = "https://github.com/zed-industries/zed.git"
+CRATES = ["gpui", "gpui_apple", "gpui_linux", "gpui_wgpu", "gpui_windows"]
+# What a vendored crate does without: no build of Helio's reads them.
+LEFT_OUT = {"examples", "tests", "benches", "docs"}
+
+
+def pinned_revision():
+    text = (REPO / "Cargo.toml").read_text()
+    m = re.search(r'^gpui = \{ git = "%s", rev = "([0-9a-f]{40})" \}' % re.escape(ZED), text, re.M)
+    if not m:
+        sys.exit("vendor-gpui: no `gpui = { git = …, rev = … }` in the workspace Cargo.toml")
+    return m.group(1)
+
+
+def vendor(rev, out):
+    """`cargo vendor` of a project that depends on the crates, into `out`."""
+    project = out / "project"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "lib.rs").write_text("")
+    deps = "\n".join(f'{c} = {{ git = "{ZED}", rev = "{rev}" }}' for c in CRATES)
+    (project / "Cargo.toml").write_text(
+        f'[package]\nname = "scratch"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\n{deps}\n'
+    )
+    subprocess.run(
+        ["cargo", "vendor", "--quiet", "--manifest-path", str(project / "Cargo.toml"), str(out / "crates")],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    return out / "crates"
+
+
+def copy(crates, name, rev):
+    src, dst = crates / name, REPO / "vendor" / name
+    notes = dst / "PATCHES.md"
+    kept_notes = notes.read_text() if notes.exists() else None
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(
+        src,
+        dst,
+        ignore=lambda d, names: [
+            n for n in names if (Path(d) == src and n in LEFT_OUT) or n.startswith(".cargo")
+        ],
+    )
+    manifest = dst / "Cargo.toml"
+    kept, skipping = [], False
+    for line in manifest.read_text().split("\n"):
+        if line.startswith("["):
+            skipping = re.match(r"^\[\[(example|test|bench)\]\]", line) is not None
+        if not skipping:
+            kept.append(line)
+    text = "\n".join(kept)
+    text = re.sub(r'^path = "\.\./[a-z_]+"$', f'git = "{ZED}"\nrev = "{rev}"', text, flags=re.M)
+    manifest.write_text(re.sub(r"\n{3,}", "\n\n", text))
+    if kept_notes is not None:
+        notes.write_text(kept_notes)
+
+
+def main():
+    rev = sys.argv[1] if len(sys.argv) > 1 else pinned_revision()
+    with tempfile.TemporaryDirectory() as tmp:
+        crates = vendor(rev, Path(tmp))
+        for name in CRATES:
+            copy(crates, name, rev)
+            print(f"vendor/{name}: Zed {rev[:12]}")
+
+
+main()
