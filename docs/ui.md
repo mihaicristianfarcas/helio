@@ -272,6 +272,11 @@ Metal toolchain is installed. `vendor/ztracing*` are no-op stand-ins
 not use. On Linux GPUI needs fontconfig, freetype, xkbcommon, Wayland and
 xcb development packages (see [install.md](install.md#building-from-source)).
 
+A scrolled `div` lays out every child on each frame of a scroll, shown or
+not: a long one is GPUI's `list` instead, which lays out only what shows.
+The Logs page is one (its 400 lines took most of a frame at 120 Hz), and
+follows the log's end until scrolled away from it.
+
 ## Checking it without clicking
 
 `HELIO_UI_DEMO` drives the window through a list of steps and can save it as
