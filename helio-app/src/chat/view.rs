@@ -245,6 +245,7 @@ impl HelioApp {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&chat.scroll)
+                    .fade_y(px(helio_ui::Metrics::EDGE_FADE))
                     .child(
                         div()
                             .w_full()
@@ -371,7 +372,8 @@ impl HelioApp {
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .child(
+                        .child(helio_ui::reachable(
+                            format!("chat-{id}-acts-{i}"),
                             div()
                                 .id(ElementId::Name(format!("chat-{id}-acts-{i}").into()))
                                 .flex()
@@ -417,7 +419,10 @@ impl HelioApp {
                                     11.0,
                                     t.quaternary,
                                 )),
-                        )
+                            t,
+                            Radius::CHIP,
+                            2.0,
+                        ))
                         .when(open, |d| {
                             d.child(
                                 div()
@@ -599,7 +604,8 @@ impl HelioApp {
                         cx.notify();
                     })),
                 )
-                .child(
+                .child(helio_ui::reachable(
+                    "chat-stop",
                     div()
                         .id("chat-stop")
                         .size(px(30.0))
@@ -620,11 +626,14 @@ impl HelioApp {
                             cx.notify();
                         }))
                         .child(div().size(px(10.0)).rounded(px(2.0)).bg(t.on_accent)),
-                )
+                    t,
+                    15.0,
+                    2.0,
+                ))
                 .into_any_element()
         } else {
             let can = !empty && !ended;
-            div()
+            let send = div()
                 .id("chat-send")
                 .size(px(30.0))
                 .rounded(px(15.0))
@@ -642,7 +651,9 @@ impl HelioApp {
                         .hover(|s| s.opacity(0.85))
                         .on_click(cx.listener(move |this, _, _, cx| this.chat_send(id, cx)))
                 })
-                .tooltip(|_, cx| helio_ui::tooltip("Send (Return). Shift+Return adds a line.", cx))
+                .tooltip(|_, cx| helio_ui::tooltip("Send (Return). Shift+Return adds a line.", cx));
+            helio_ui::reachable("chat-send", send, t, 15.0, 2.0)
+                .when_reachable(can)
                 .into_any_element()
         };
         div()
@@ -671,52 +682,59 @@ impl HelioApp {
                     .child(field(&composer, t).bare().min_rows(1)),
             )
             .child(
-                div()
-                    .id("chat-ask")
-                    .flex_none()
-                    .h(px(26.0))
-                    .px(px(7.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .rounded(px(Radius::CONTROL))
-                    .text_size(px(Type::SMALL))
-                    .text_color(if ask { t.accent } else { t.tertiary })
-                    .when(ask, |d| d.bg(t.accent.alpha(0.12)))
-                    .when(!busy, |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(t.hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(c) = this.chat_mut(id) {
-                                    // Risky steps, then every step, then never.
-                                    c.settings.approvals = match c.settings.approvals {
-                                        Approvals::Risky => Approvals::Every,
-                                        Approvals::Every => Approvals::Off,
-                                        Approvals::Off => Approvals::Risky,
-                                    };
-                                }
-                                cx.notify();
-                            }))
-                    })
-                    .tooltip(move |_, cx| {
-                        let next = match approvals {
-                            Approvals::Risky => "every step",
-                            Approvals::Every => "never",
-                            Approvals::Off => "risky steps",
-                        };
-                        helio_ui::tooltip(
-                            format!("{} Click to ask before {next}.", approvals.describe()),
-                            cx,
-                        )
-                    })
-                    .child(icon(
-                        IconName::Hand,
-                        13.0,
-                        if ask { t.accent } else { t.tertiary },
-                    ))
-                    .when(approvals != Approvals::Risky, |d| {
-                        d.child(if ask { "Every step" } else { "Off" })
-                    }),
+                helio_ui::reachable(
+                    "chat-ask",
+                    div()
+                        .id("chat-ask")
+                        .flex_none()
+                        .h(px(26.0))
+                        .px(px(7.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .rounded(px(Radius::CONTROL))
+                        .text_size(px(Type::SMALL))
+                        .text_color(if ask { t.accent } else { t.tertiary })
+                        .when(ask, |d| d.bg(t.accent.alpha(0.12)))
+                        .when(!busy, |d| {
+                            d.cursor_pointer()
+                                .hover(|s| s.bg(t.hover))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(c) = this.chat_mut(id) {
+                                        // Risky steps, then every step, then never.
+                                        c.settings.approvals = match c.settings.approvals {
+                                            Approvals::Risky => Approvals::Every,
+                                            Approvals::Every => Approvals::Off,
+                                            Approvals::Off => Approvals::Risky,
+                                        };
+                                    }
+                                    cx.notify();
+                                }))
+                        })
+                        .tooltip(move |_, cx| {
+                            let next = match approvals {
+                                Approvals::Risky => "every step",
+                                Approvals::Every => "never",
+                                Approvals::Off => "risky steps",
+                            };
+                            helio_ui::tooltip(
+                                format!("{} Click to ask before {next}.", approvals.describe()),
+                                cx,
+                            )
+                        })
+                        .child(icon(
+                            IconName::Hand,
+                            13.0,
+                            if ask { t.accent } else { t.tertiary },
+                        ))
+                        .when(approvals != Approvals::Risky, |d| {
+                            d.child(if ask { "Every step" } else { "Off" })
+                        }),
+                    t,
+                    Radius::CONTROL,
+                    2.0,
+                )
+                .when_reachable(!busy),
             )
             .child(action)
     }

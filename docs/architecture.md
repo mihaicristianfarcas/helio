@@ -66,7 +66,8 @@ it is is in the code's comments, and what it costs in
 | `helio-host-data` | What the host keeps on disk, for it and for whatever manages it: its data folder (private to the host on Windows), its identity, its paired clients and what each may do |
 
 `vendor/` holds two tiny no-op crates GPUI names but does not use (see the
-workspace `Cargo.toml`).
+workspace `Cargo.toml`), and five of GPUI's crates, patched for Helio
+([vendor/gpui/PATCHES.md](../vendor/gpui/PATCHES.md)).
 
 ## One client, one host, on every desktop
 

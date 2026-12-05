@@ -11,7 +11,6 @@
 mod setup;
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, ElementId, Entity, Window};
 use helio_agent::providers::{self, AgentSettings, Approvals, Provider};
@@ -34,7 +33,10 @@ pub struct AgentsState {
     /// The host a new session is for.
     host: String,
     availability: Vec<(Provider, Result<String, String>)>,
-    checked: Option<Instant>,
+    /// How many checks were asked for, and the one each provider's answer must come from (a
+    /// slower, older answer doesn't replace a newer one).
+    checks: u64,
+    asked: [u64; Provider::ALL.len()],
     key_note: Option<String>,
     mcp_note: Option<String>,
     /// Other agents on this computer, and whether Helio's MCP server is in
@@ -91,7 +93,7 @@ impl AgentsState {
             if *event == FieldEvent::Changed {
                 this.agents.settings.base_url = f.read(cx).text().trim().to_string();
                 this.agents.save_settings();
-                this.agents.checked = None;
+                this.agents.check(vec![Provider::Custom], cx);
                 cx.notify();
             }
         })
@@ -100,13 +102,22 @@ impl AgentsState {
         cx.subscribe_in(&program, window, |this: &mut HelioApp, f, event, _, cx| {
             if *event == FieldEvent::Changed {
                 let text = f.read(cx).text().trim().to_string();
-                match this.agents.settings.provider {
-                    Provider::Codex => this.agents.settings.codex_path = text,
-                    Provider::Antigravity => this.agents.settings.antigravity_path = text,
-                    _ => this.agents.settings.claude_path = text,
-                }
+                let p = match this.agents.settings.provider {
+                    Provider::Codex => {
+                        this.agents.settings.codex_path = text;
+                        Provider::Codex
+                    }
+                    Provider::Antigravity => {
+                        this.agents.settings.antigravity_path = text;
+                        Provider::Antigravity
+                    }
+                    _ => {
+                        this.agents.settings.claude_path = text;
+                        Provider::ClaudeCode
+                    }
+                };
                 this.agents.save_settings();
-                this.agents.checked = None;
+                this.agents.check(vec![p], cx);
                 cx.notify();
             }
         })
@@ -143,7 +154,8 @@ impl AgentsState {
             settings,
             host: String::new(),
             availability: Vec::new(),
-            checked: None,
+            checks: 0,
+            asked: [0; Provider::ALL.len()],
             key_note: None,
             mcp_note: None,
             mcp_apps: Vec::new(),
@@ -158,6 +170,7 @@ impl AgentsState {
             next_id: 1,
         };
         state.sync_program(cx);
+        state.check(Provider::ALL.to_vec(), cx);
         state
     }
 
@@ -199,7 +212,7 @@ impl AgentsState {
             },
         );
         self.key_field.update(cx, |f, cx| f.set_text("", cx));
-        self.checked = None;
+        self.check(vec![self.settings.provider], cx);
         cx.notify();
     }
 
@@ -226,33 +239,78 @@ impl AgentsState {
         cx.notify();
     }
 
-    fn check_providers(&mut self) {
-        if self
-            .checked
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(10))
-        {
-            return;
+    /// Looks again, off the window's thread, at what `which` need (a CLI found, a key, an
+    /// endpoint) and, with all of them, at which other agents have Helio's MCP server. Finding a
+    /// CLI runs it for its version (Codex and Antigravity took 100 ms together, which held the
+    /// page that asked). All of them as the app starts; then only a provider whose key, program
+    /// or endpoint is set here. A CLI installed meanwhile is found when Helio starts again, as
+    /// the setup page says.
+    fn check(&mut self, which: Vec<Provider>, cx: &mut Context<HelioApp>) {
+        self.checks += 1;
+        let seq = self.checks;
+        for &p in &which {
+            self.asked[index(p)] = seq;
         }
-        self.checked = Some(Instant::now());
+        let everything = which.len() == Provider::ALL.len();
+        let (dir, settings) = (self.dir.clone(), self.settings.clone());
+        let task = cx.background_executor().spawn(async move {
+            let found: Vec<_> = which
+                .into_iter()
+                .map(|p| (p, providers::availability(&dir, &settings, p)))
+                .collect();
+            (found, everything.then(mcp_apps))
+        });
+        cx.spawn(async move |this, cx| {
+            let (found, apps) = task.await;
+            let _ = this.update(cx, |app, cx| {
+                let a = &mut app.agents;
+                for (p, state) in found {
+                    if a.asked[index(p)] != seq {
+                        continue;
+                    }
+                    match a.availability.iter_mut().find(|(q, _)| *q == p) {
+                        Some(slot) => slot.1 = state,
+                        None => a.availability.push((p, state)),
+                    }
+                }
+                a.availability.sort_by_key(|(p, _)| index(*p));
+                if let Some(apps) = apps {
+                    a.mcp_apps = apps;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads again, off the window's thread, which other agents have Helio's
+    /// MCP server: their settings are theirs to change, so as the page that
+    /// shows it opens.
+    pub fn check_mcp(&mut self, cx: &mut Context<HelioApp>) {
+        let task = cx.background_executor().spawn(async { mcp_apps() });
+        cx.spawn(async move |this, cx| {
+            let apps = task.await;
+            let _ = this.update(cx, |app, cx| {
+                app.agents.mcp_apps = apps;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// HELIO_UI_DEMO: every provider looked at now, for a session started at once.
+    fn check_now(&mut self) {
         self.availability = Provider::ALL
             .iter()
             .map(|&p| (p, providers::availability(&self.dir, &self.settings, p)))
             .collect();
-        self.check_mcp_apps();
     }
 
     fn check_mcp_apps(&mut self) {
-        use helio_agent::install;
-        let places = install::Places::here();
-        self.mcp_apps = match install::Server::this() {
-            Ok(server) => install::App::ALL
-                .iter()
-                .map(|&a| (a, install::state(a, &places, &server)))
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+        self.mcp_apps = mcp_apps();
     }
 
+    /// Not looked at yet (as the app starts): none ready.
     fn ready(&self, p: Provider) -> Option<&Result<String, String>> {
         self.availability
             .iter()
@@ -267,6 +325,24 @@ impl AgentsState {
             changed |= c.update();
         }
         changed
+    }
+}
+
+/// Where `p` is in `Provider::ALL`.
+fn index(p: Provider) -> usize {
+    Provider::ALL.iter().position(|&q| q == p).unwrap_or(0)
+}
+
+/// Other agents on this computer, and whether Helio's MCP server is in their settings.
+fn mcp_apps() -> Vec<(helio_agent::install::App, helio_agent::install::State)> {
+    use helio_agent::install;
+    let places = install::Places::here();
+    match install::Server::this() {
+        Ok(server) => install::App::ALL
+            .iter()
+            .map(|&a| (a, install::state(a, &places, &server)))
+            .collect(),
+        Err(_) => Vec::new(),
     }
 }
 
@@ -342,7 +418,9 @@ impl HelioApp {
 
     /// HELIO_UI_DEMO: a session's first message, typed and sent.
     pub fn demo_new_chat(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.agents.check_providers();
+        if self.agents.availability.is_empty() {
+            self.agents.check_now();
+        }
         if self.agents.host.is_empty() {
             self.agents.host = self
                 .agent_hosts()
@@ -380,7 +458,6 @@ impl HelioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.agents.check_providers();
         let hosts = self.agent_hosts();
         if self.agents.host.is_empty() || !hosts.iter().any(|(n, _)| *n == self.agents.host) {
             self.agents.host = hosts.first().map(|h| h.0.clone()).unwrap_or_default();
@@ -615,8 +692,11 @@ impl HelioApp {
             });
         });
 
+        let (run_focus, run_ring) = self.focusable("agents-run", cx);
+        let (setup_focus, setup_ring) = self.focusable("agents-open-setup", cx);
         let run = div()
             .id("run")
+            .relative()
             .size(px(30.0))
             .flex_none()
             .rounded(px(15.0))
@@ -632,6 +712,8 @@ impl HelioApp {
             .when(can_run, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.opacity(0.85))
+                    .track_focus(&run_focus)
+                    .when(run_ring, |d| d.child(helio_ui::focus_ring(t, 15.0, 2.0)))
                     .on_click(cx.listener(|this, _, window, cx| this.start_chat(window, cx)))
             })
             .tooltip(|_, cx| helio_ui::tooltip("Start (Return). Shift+Return adds a line.", cx));
@@ -649,15 +731,21 @@ impl HelioApp {
                     .child(icon(IconName::Warning, 12.0, t.ink(Ink::ATTENTION)))
                     .child(format!("{}: {}.", short(p), why.trim_end_matches('.')))
                     .child(
-                        div()
-                            .id("open-setup")
-                            .text_color(t.primary)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.8))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_page(Page::Settings(Tab::Agents), cx)
-                            }))
-                            .child("Set it up"),
+                        helio_ui::pressable(
+                            div().id("open-setup"),
+                            &setup_focus,
+                            setup_ring,
+                            t,
+                            Radius::CHIP,
+                            3.0,
+                        )
+                        .text_color(t.primary)
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.8))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.go_by_key(Page::Settings(Tab::Agents), window, cx)
+                        }))
+                        .child("Set it up"),
                     ),
             ),
             _ => None,
@@ -721,7 +809,7 @@ impl HelioApp {
                     i.name.clone(),
                     p.key.clone(),
                     i.pairing_address(),
-                    i.is_mac(),
+                    i.system(),
                 ))
             })
             .collect();
@@ -740,7 +828,7 @@ impl HelioApp {
             .into_any_element();
         }
         rows(
-            persons.into_iter().map(|(name, key, address, mac)| {
+            persons.into_iter().map(|(name, key, address, system)| {
                 let allowed = agent.iter().any(|(_, k)| *k == key);
                 let control: AnyElement = if allowed {
                     chip("Allowed", t.ink(Ink::FRESH), t).into_any_element()
@@ -766,15 +854,7 @@ impl HelioApp {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(icon(
-                        if mac {
-                            IconName::Laptop
-                        } else {
-                            IconName::Monitor
-                        },
-                        18.0,
-                        t.secondary,
-                    ))
+                    .child(icon(system.icon(), 18.0, t.secondary))
                     .child(helio_ui::label_stack(
                         name,
                         Some(if allowed {

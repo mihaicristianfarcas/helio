@@ -21,6 +21,9 @@ path = "src/bin/console.rs"
 default = ["runtime-shaders"]
 # See helio-ui; the app bundles build without it when Xcode is there.
 runtime-shaders = ["helio-ui/runtime-shaders"]
+# The time GPUI takes to draw each frame, which HELIO_UI_DEMO's `scroll=`
+# writes to the log (docs/ui.md).
+frame-times = ["gpui/profiler"]
 
 [dependencies]
 helio-client = { path = "../helio-client" }

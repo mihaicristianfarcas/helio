@@ -41,6 +41,11 @@ line of its standard output. That process is `helio_client::linux`:
   compositing with OpenGL); elsewhere, KWin drawing without a GPU
   included, the window is opaque, in the same colours
   ([../ui.md](../ui.md#the-glass-on-each-system)).
+- **The window's scrolling.** Under Wayland a touchpad scrolls the window
+  as far as the fingers move, and as they leave it moving the page scrolls
+  on, slowing as in GTK's apps, until a scroll, a wheel or a click stops
+  it: on Wayland that is each app's to do, and GPUI scrolled three times
+  as far and stopped dead (a patch, `vendor/gpui/PATCHES.md`).
 - **The icon while hosting.** With hosting on, Helio's icon is in the
   panel's system tray, as a StatusNotifierItem with its menu on the session
   bus (`helio-ui/src/tray/linux.rs`, through the `ksni` crate): KDE Plasma

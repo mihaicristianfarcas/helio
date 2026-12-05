@@ -9,6 +9,14 @@ use crate::settings::Tab;
 
 use super::{HelioApp, Page};
 
+/// How many steps `scroll=` takes, and how far apart: a touchpad's events
+/// at 120 Hz, for half a second.
+const DEMO_SCROLL_STEPS: u32 = 60;
+const DEMO_SCROLL_EVERY: Duration = Duration::from_millis(8);
+/// How long after a `key=` the next step comes: the page it changed has
+/// drawn by then (a frame at 60 Hz is 17 ms).
+const DEMO_KEY_SETTLE: Duration = Duration::from_millis(150);
+
 /// HELIO_UI_DEMO drives the UI for automated checks and screenshots, a
 /// comma-separated list: `pair=HOST[:PORT]` opens the pairing sheet, `add`
 /// the add-host sheet, `alone` leaves out the hosts found on the network,
@@ -31,8 +39,11 @@ use super::{HelioApp, Page};
 /// installation under way or one that did not take, `install` installs the
 /// latest release as Install and Restart does, `updates` opens its
 /// sheet, `menus`
-/// writes the menu bar to the log, `snapshot=PATH` saves the window as a
-/// PNG, `quit` quits after it.
+/// writes the menu bar to the log, `scroll=DY` scrolls the page as a
+/// touchpad does (`DEMO_SCROLL_STEPS` steps of DY points, down when
+/// positive), `key=KEYS` presses keys as GPUI writes them (`tab`,
+/// `shift-tab`, `down`, `cmd-2`, `enter`), `snapshot=PATH` saves the window as
+/// a PNG, `quit` quits after it.
 #[derive(Default)]
 pub(super) struct Demo {
     actions: Vec<String>,
@@ -89,6 +100,81 @@ impl Demo {
 }
 
 impl HelioApp {
+    /// `scroll=DY`: touchpad scroll events over the middle of the page, as
+    /// the system sends them, each its own frame. Built with the
+    /// `frame-times` feature, the log then says how long GPUI took to draw
+    /// the frames meanwhile.
+    fn demo_scroll(&mut self, dy: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let size = window.viewport_size();
+        let position = gpui::point(size.width * 0.6, size.height * 0.5);
+        self.demo.at = Some(
+            Instant::now() + DEMO_SCROLL_EVERY * DEMO_SCROLL_STEPS + Duration::from_millis(400),
+        );
+        // Dispatched outside any update of the app's view, whose own
+        // elements take the events.
+        cx.spawn_in(window, async move |_, cx| {
+            #[cfg(feature = "frame-times")]
+            let before = cx.update(|window, _| window.frame_duration_snapshot()).ok();
+            for _ in 0..DEMO_SCROLL_STEPS {
+                let event = gpui::PlatformInput::ScrollWheel(gpui::ScrollWheelEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-dy))),
+                    modifiers: gpui::Modifiers::default(),
+                    touch_phase: gpui::TouchPhase::Moved,
+                });
+                cx.update(|window, cx| {
+                    window.dispatch_event(event, cx);
+                })
+                .ok();
+                cx.background_executor().timer(DEMO_SCROLL_EVERY).await;
+            }
+            #[cfg(feature = "frame-times")]
+            {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let after = cx.update(|window, _| window.frame_duration_snapshot()).ok();
+                if let (Some(before), Some(after)) = (before, after) {
+                    let mut drawn = after.draw_duration_histogram;
+                    if drawn.subtract(&before.draw_duration_histogram).is_ok() {
+                        let ms = |ns: u64| ns as f64 / 1e6;
+                        tracing::info!(
+                            frames = drawn.len(),
+                            median_ms = ms(drawn.value_at_quantile(0.5)),
+                            p95_ms = ms(drawn.value_at_quantile(0.95)),
+                            max_ms = ms(drawn.max()),
+                            "demo: drawing while scrolling"
+                        );
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// `key=KEYS`: the keys pressed and let go, as the system sends them:
+    /// through the key bindings to what has the keyboard (Return and Space
+    /// click what has it as they are let go).
+    fn demo_key(&mut self, keys: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(keystroke) = gpui::Keystroke::parse(keys) else {
+            tracing::warn!(keys, "demo: no such keys");
+            return;
+        };
+        self.demo.at = Some(Instant::now() + DEMO_KEY_SETTLE);
+        // Dispatched outside any update of the app's view, which handles it.
+        cx.spawn_in(window, async move |_, cx| {
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// One step of the demo driver; returns whether it still has work to do.
     pub(super) fn demo_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match self.streams.first().map(|s| (s.id, s.since)) {
@@ -201,6 +287,23 @@ impl HelioApp {
                     c.panel_scroll.scroll_to_bottom();
                 }
                 continue;
+            }
+            // scroll=DY: the page scrolled as a touchpad scrolls it; the
+            // next steps once it is done.
+            if let Some(dy) = action
+                .strip_prefix("scroll=")
+                .and_then(|v| v.parse::<f32>().ok())
+            {
+                self.demo_scroll(dy, window, cx);
+                self.demo.actions.extend(queue);
+                break;
+            }
+            // key=KEYS: pressed; the next steps once the window has drawn
+            // what they did.
+            if let Some(keys) = action.strip_prefix("key=") {
+                self.demo_key(keys, window, cx);
+                self.demo.actions.extend(queue);
+                break;
             }
             // login: log in to the (first) agent session's desktop.
             if action == "login" {

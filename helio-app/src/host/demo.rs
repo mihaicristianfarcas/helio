@@ -212,4 +212,42 @@ fn sample(s: &mut Snapshot) {
             text: "click (212, 188)".into(),
         },
     ];
+    s.logs = Some(sample_logs());
+}
+
+/// The Logs page's made-up log: as many lines as the host's API sends (its
+/// last 400), a session's statistics each second with what a session logs
+/// around them, one line long enough to wrap.
+fn sample_logs() -> String {
+    let mut out = String::new();
+    for i in 0..400u32 {
+        let (h, m, s) = (14, 2 + i / 60, i % 60);
+        let stamp = format!(
+            "2026-09-29T{h:02}:{m:02}:{s:02}.{:06}Z",
+            84_844 + i * 997 % 900_000
+        );
+        let line = match i % 40 {
+            0 => " INFO helio_host::session: session started client=\"macbook\" codec=hevc \
+                  width=2560 height=1440 fps=120"
+                .to_string(),
+            13 => " WARN helio_host::video: the encoder took longer than a frame encode_ms=9.4 \
+                   frame_ms=8.3 queue=2"
+                .to_string(),
+            27 => " INFO helio_host::session: client asked for a key frame after loss \
+                   lost=3 window=128 reason=\"reference frame missing after a burst of \
+                   loss on the internet path, recovered by an intra refresh\""
+                .to_string(),
+            _ => format!(
+                " DEBUG helio_host::stats: stream fps={} mbps={:.1} rtt_ms={:.1} loss={:.2}",
+                118 + i % 3,
+                42.0 + f64::from(i % 17) * 0.7,
+                3.1 + f64::from(i % 5) * 0.4,
+                f64::from(i % 7) * 0.01,
+            ),
+        };
+        out.push_str(&stamp);
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
 }

@@ -1,8 +1,9 @@
 //! LAN discovery over mDNS/DNS-SD, the way Moonlight finds Sunshine hosts.
 //!
 //! Helio Host advertises `_helio._udp.local.` with its tunnel port, and TXT
-//! records for its id, its pairing port, its system, and the hardware
-//! addresses to wake it by. Helio browses for it.
+//! records for its id, its pairing port, its system (on Linux, with its
+//! distribution: os-release's `ID`), and the hardware addresses to wake it
+//! by. Helio browses for it, and shows each host with its system's mark.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -40,9 +41,12 @@ pub fn advertise(
         ("id", id.to_string()),
         ("pair", pairing_port.to_string()),
         ("v", "3".to_string()),
-        // "windows" or "macos": the client shows the right kind of machine.
+        // "windows", "macos" or "linux": the client shows the system's mark.
         ("os", std::env::consts::OS.to_string()),
     ];
+    if let Some(distro) = distro() {
+        props.push(("distro", distro));
+    }
     if !wake.is_empty() {
         props.push((
             "mac",
@@ -69,6 +73,9 @@ pub struct Found {
     /// The host's system as it announces it ("windows", "macos", "linux");
     /// empty when the record has none.
     pub os: String,
+    /// A Linux host's distribution, os-release's `ID` ("ubuntu", "fedora");
+    /// empty when the record has none.
+    pub distro: String,
     pub pairing_port: u16,
     /// Its network adapters, to wake it by (none when the record has none).
     pub wake: Vec<crate::wake::Mac>,
@@ -133,6 +140,9 @@ pub fn browse(timeout: Duration) -> Result<Vec<Found>, String> {
                         addresses,
                         port: info.get_port(),
                         os: prop("os").unwrap_or_default(),
+                        distro: prop("distro")
+                            .and_then(|d| os_release_value(&d))
+                            .unwrap_or_default(),
                         pairing_port: prop("pair").and_then(|p| p.parse().ok()).unwrap_or(47801),
                         wake: prop("mac")
                             .map(|m| crate::wake::parse_list(&m))
@@ -148,10 +158,70 @@ pub fn browse(timeout: Duration) -> Result<Vec<Found>, String> {
     Ok(found.into_values().collect())
 }
 
+/// This Linux host's distribution, as os-release names it (its `ID`),
+/// read where systemd's os-release(5) says to look: `/etc/os-release`, else
+/// `/usr/lib/os-release`. None elsewhere, or when neither says.
+fn distro() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    ["/etc/os-release", "/usr/lib/os-release"]
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| os_release_id(&text))
+}
+
+/// The most of an os-release value, or a `distro` record, kept: an `ID` is
+/// lower-case letters, digits, `.`, `_` and `-` (os-release(5)), in a few
+/// characters ("opensuse-tumbleweed" is the longest well known, 19).
+const DISTRO_MAX: usize = 32;
+
+/// os-release's `ID`, from its text: `KEY=value` lines, the value bare or
+/// quoted. None when there is no `ID`, or it is not one.
+fn os_release_id(text: &str) -> Option<String> {
+    // The last assignment holds, as in the shell the file is written for.
+    text.lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix("ID="))
+        .and_then(os_release_value)
+}
+
+/// An `ID` as os-release(5) allows it, unquoted; None when it is anything
+/// else (also from the network: a record is not trusted).
+fn os_release_value(raw: &str) -> Option<String> {
+    let value = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c);
+    (!value.is_empty() && value.len() <= DISTRO_MAX && value.chars().all(allowed))
+        .then(|| value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rank;
+    use super::{os_release_id, os_release_value, rank};
     use std::net::IpAddr;
+
+    #[test]
+    fn the_distribution_is_os_releases_id_bare_or_quoted() {
+        let ubuntu = "PRETTY_NAME=\"Ubuntu 24.04 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\n\
+                      ID=ubuntu\nID_LIKE=debian\n";
+        assert_eq!(os_release_id(ubuntu).as_deref(), Some("ubuntu"));
+        let fedora = "NAME=\"Fedora Linux\"\nID=\"fedora\"\nVERSION_ID=40\n";
+        assert_eq!(os_release_id(fedora).as_deref(), Some("fedora"));
+        assert_eq!(os_release_id("ID='arch'").as_deref(), Some("arch"));
+        assert_eq!(os_release_id("NAME=Linux\nID_LIKE=debian\n"), None);
+    }
+
+    #[test]
+    fn a_distribution_that_is_not_an_id_is_dropped() {
+        assert_eq!(os_release_value("Ubuntu"), None);
+        assert_eq!(os_release_value("ubuntu linux"), None);
+        assert_eq!(os_release_value(""), None);
+        assert_eq!(os_release_value(&"a".repeat(33)), None);
+        assert_eq!(
+            os_release_value("opensuse-tumbleweed").as_deref(),
+            Some("opensuse-tumbleweed")
+        );
+    }
 
     #[test]
     fn the_lan_address_beats_tailscale_and_link_local_is_dropped() {

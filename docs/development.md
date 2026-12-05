@@ -19,7 +19,7 @@ helio-*/              the libraries both share (see docs/architecture.md)
 Casks/                the Homebrew cask, written at each release (see below)
 docs/                 documentation
 tools/                build, deploy and test scripts (below)
-vendor/               two no-op crates GPUI names
+vendor/               GPUI's patched crates, two no-op crates GPUI names
 ```
 
 Most crates have an `examples/` directory of probes — small programs that

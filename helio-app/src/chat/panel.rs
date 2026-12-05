@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use gpui::{div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit};
+use gpui::{
+    div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, KeyDownEvent, ObjectFit,
+};
 use helio_agent::computer::{PlanStatus, PlanStep};
 use helio_proto::control::agent_state;
 use helio_ui::{icon, IconName, Ink, Radius, Theme, Type};
@@ -259,6 +261,9 @@ impl HelioApp {
         t: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The strip is one stop for Tab: Left and Right (Home, End) go
+        // through the steps, as a click on one does.
+        let (strip_focus, strip_ring) = self.focusable(format!("chat-{id}-strip"), cx);
         let Some(chat) = self.agents.chats.iter().find(|c| c.id == id) else {
             return div().into_any_element();
         };
@@ -336,7 +341,8 @@ impl HelioApp {
                     .child(caption),
             )
             .when(past, |d| {
-                d.child(
+                d.child(helio_ui::reachable(
+                    format!("chat-{id}-latest"),
                     div()
                         .id(ElementId::Name(format!("chat-{id}-latest").into()))
                         .flex_none()
@@ -356,7 +362,10 @@ impl HelioApp {
                             cx.notify();
                         }))
                         .child("Latest"),
-                )
+                    t,
+                    Radius::CHIP,
+                    2.0,
+                ))
             });
 
         if chat.strip_follow.get() && chat.strip.bounds().size.width > px(0.0) && n > 0 {
@@ -402,6 +411,9 @@ impl HelioApp {
                     .when_some(s.point, |d, p| {
                         d.child(marker(p, tw - 4.0, th - 4.0, 11.0, s.ok, t))
                     })
+                    .when(on && strip_ring, |d| {
+                        d.child(helio_ui::focus_ring(t, Radius::CONTROL, 0.0))
+                    })
                     .into_any_element()
             })
             .collect();
@@ -413,8 +425,26 @@ impl HelioApp {
                 .child("Each action the agent takes adds a step here.")
                 .into_any_element()
         } else {
+            let arrows = cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                let Some(c) = this.chat_mut(id) else {
+                    return;
+                };
+                let n = c.steps.len();
+                let at = c.selected.filter(|&i| i < n).or(n.checked_sub(1));
+                let Some(to) = helio_ui::arrow_step(e, at, n, true) else {
+                    return;
+                };
+                cx.stop_propagation();
+                // The last step is the live one, followed as new ones come.
+                c.selected = (to + 1 < n).then_some(to);
+                c.strip.scroll_to_item(to);
+                helio_ui::keyboard_moved();
+                cx.notify();
+            });
             div()
                 .id(ElementId::Name(format!("chat-{id}-strip").into()))
+                .track_focus(&strip_focus)
+                .on_key_down(arrows)
                 .w_full()
                 .flex()
                 .gap(px(6.0))
@@ -438,6 +468,7 @@ impl HelioApp {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&chat.panel_scroll)
+                    .fade_y(px(helio_ui::Metrics::EDGE_FADE))
                     .child(
                         div()
                             .flex()

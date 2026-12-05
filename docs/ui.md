@@ -20,8 +20,9 @@ action on a page. Light and dark follow the system
   fades in 140 ms, rising a few points; a width eases in 100 ms; both eased
   out, cubic; `Glide`, the sliding pill), the keyboard (`focus`: Tab order,
   the ring shown only after a key moved the focus, arrows in groups, the
-  scroll bar), the window's parts (`chrome`: sidebar, rows, pages), one
-  line-icon family (24×24, 1.75 pt round strokes), the controls (buttons,
+  scroll bar, and what scrolls fading out over 20 points toward an edge it
+  goes on past: `scrolled`, `scrolled_list`, `Metrics::EDGE_FADE`), the window's parts
+  (`chrome`: sidebar, rows, pages), one line-icon family (24×24, 1.75 pt round strokes), the controls (buttons,
   icon buttons, switch, segmented control, select menu, slider, stepper,
   text field with IME, menus, sheets, cards and setting rows, choice rows,
   chips, status dots, spinner, keycaps, stats, notices; the spinner is the
@@ -107,8 +108,20 @@ alone: green a stream, or an agent's session at work or connected; amber
 an agent waiting for you; the soft blue a device asking to pair. The
 pages are one stop for Tab, the arrows going up and down them, each shown as
 the keyboard comes to it; each page fades in as it is picked, as the pill
-slides to it. ⌘1, ⌘2 and ⌘3 go to Hosts, This computer and Agents, ⌘,
-to Settings (Ctrl on Windows and Linux).
+slides to it. ⌘1, ⌘2 and ⌘3 go to Hosts, This computer and Agents; ⌘4 to
+⌘0 to General, Video, Audio, Input, Agent setup, Hosting and Updates; ⌘,
+to Settings (Ctrl on Windows and Linux). The keyboard goes with them to
+the page's row in the sidebar, so the arrows go on from there, as they do
+after Escape takes a settings page back to Hosts.
+
+From the keyboard, Tab and ⇧Tab go through everything that can be clicked:
+the controls, the text fields, links, cards and rows. A group is one stop,
+its arrows going through it: the sidebar, the host cards, a choice of
+answers (Setup's, Agent setup's model), a segmented control, an agent
+session's strip of steps. Return or Space clicks what has the keyboard.
+While a sheet is open, Tab goes round what is in it alone; it takes the
+keyboard as it opens and gives it back as it closes. The ring shows only
+after a key moved the keyboard.
 
 On a Mac the menu bar is a Mac app's: **Helio** (About, Check for Updates,
 Settings, Services, Hide, Quit), **File** (Add Host ⌘N, Look for Hosts
@@ -116,9 +129,14 @@ Again ⌘R, Close Window ⌘W), **Edit** (cut, copy and paste in the text
 fields), **View** (the pages), **Window** and **Help** (the documentation,
 the logs, reporting an issue).
 
-- **Hosts**: a card per host with its status, this computer's own host left
-  out. Hovering says what a click does (Stream, Wake, Pair); the card's "…"
+- **Hosts**: a card per host with its system's mark (Windows, Apple,
+  Ubuntu, or Tux for another Linux; a monitor for a host that never said)
+  and its status, this computer's own host left out. Hovering says what a click does (Stream, Wake, Pair); the card's "…"
   or a right click has the rest (Steam Big Picture, Wake, Unpair). Under the cards, what a click streams at, and how to change it.
+  From the keyboard the cards are one stop, the arrows going across and
+  down them; ⇧F10 (or the menu key) opens a card's menu, whose items the
+  arrows go through and Return picks, and ⌘⌫ (Ctrl+Backspace) asks to
+  unpair it.
 - **This computer**: while hosting is off, one page (**Overview**) that says
   so, what hosting is, and leads to Settings → Hosting, where the switch
   is. While it is on, the host's pages:
@@ -132,7 +150,9 @@ the logs, reporting an issue).
     pairs) and what the device may do once paired; then the paired devices
     and agents, each with a button that names what it may do and opens the
     sheet that sets each permission, and unpairable.
-  - **Logs**: the last 400 lines of the host's log, following its end.
+  - **Logs**: the last 400 lines of the host's log, on the page itself,
+    the newest first: new lines come in under the header (Copy copies the
+    log in its own order), and those scrolled to stay where they are.
 - **Settings**: Helio's own pages, **Hosting** with the switch and what the
   system must allow for it. While hosting is on, the host's own settings
   follow Helio's on the page of their kind (`HostPages::settings_for`): its
@@ -260,13 +280,24 @@ keeps its own under `helio_client::logging::logs_dir()`; This computer's
 ## GPUI
 
 GPUI is a git dependency pinned to one Zed revision (in the workspace
-`Cargo.toml`). Its Metal shaders are compiled when the app starts (the
+`Cargo.toml`). Five of its crates are built from patched copies in
+`vendor/`: [vendor/gpui/PATCHES.md](../vendor/gpui/PATCHES.md) says what each
+patch does and why, and how to carry them to another revision
+(`tools/vendor-gpui` copies the crates as Zed has them). Its Metal shaders are compiled when the app starts (the
 `runtime-shaders` feature, on by default), so a build needs only the Command
 Line Tools; the app-bundle scripts compile them ahead of time when Xcode's
 Metal toolchain is installed. `vendor/ztracing*` are no-op stand-ins
 (Apache-2.0) for Zed's GPL-licensed profiling shim, which GPUI names but does
 not use. On Linux GPUI needs fontconfig, freetype, xkbcommon, Wayland and
 xcb development packages (see [install.md](install.md#building-from-source)).
+
+A scrolled `div` lays out every child on each frame of a scroll, shown or
+not: a long one is GPUI's `list` instead, which lays out only what shows
+(`scrolled_list`, with the same fades and bar as `scrolled`). The Logs page
+is one, its header the list's first item and each entry one more (its 400
+lines took most of a frame at 120 Hz); as the log moves on, it splices
+entries in under the header and off its foot, and GPUI keeps the place
+scrolled to.
 
 ## Checking it without clicking
 
@@ -300,6 +331,11 @@ updates, as a release does), `installing` and `install-failed` (an
 installation under way, or one that did not take), `install` (installs the
 latest release, for real, as **Install and Restart** does), `updates` (its
 sheet), `menus` (the menu bar and the host's icon's menu, to the log),
+`scroll=DY` (the page under the window's middle scrolled as a touchpad
+scrolls it: 60 events 8 ms apart, DY points each, down when positive),
+`key=KEYS` (keys pressed and let go, as GPUI writes them: `tab`,
+`shift-tab`, `down`, `enter`, `cmd-1`, `shift-f10`; through the key
+bindings to what has the keyboard, as a keyboard sends them),
 `snapshot=PATH`, `close` (the window closes as its button closes it; with
 hosting on, the app stays behind its icon), `quit`,
 `command=on|off|elsewhere|taken|unavailable|busy` (General's Command line
@@ -324,6 +360,17 @@ paired device called NAME). `HELIO_HOST_DATA_DIR` points the app at a test host'
 data folder; `HELIO_HOST_APP_URL`, `HELIO_HOST_APP_CERT` and `HELIO_HOST_APP_TOKEN` at another
 host altogether; `HELIO_HOST_PROGRAM` at the `helio-host` the switch runs.
 `HELIO_UI_DEMO_SCREEN=PATH` gives the sample sessions a screenshot to show.
+
+Built with the `frame-times` feature, each `scroll=` writes to the log how
+long GPUI took to draw the frames meanwhile (`demo: drawing while
+scrolling`, with the median, 95th percentile and longest), to compare a
+change with before; at 120 Hz a frame has 8.3 ms:
+
+```sh
+cargo build --release -p helio-app --features frame-times
+HELIO_UI_DEMO=alone,hosting=on,host-sample,host=logs,wait=2,scroll=8,scroll=-8,quit target/release/helio-app
+```
+
 `tools/capture-docs-images` makes the documentation's screenshots this way,
 in the dark appearance over macOS Tahoe's wallpaper, as the website's are.
 The README's first picture, `docs/images/helio.jpg`, is the website's link

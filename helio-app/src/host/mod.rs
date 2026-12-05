@@ -86,8 +86,12 @@ pub struct HostPages {
     confirm: Option<Confirm>,
     name: Entity<TextField>,
     ports: [Entity<TextField>; 3],
-    logs_scroll: ScrollHandle,
-    logs_len: usize,
+    /// The Logs page's lines, as the host last sent them, and the list
+    /// that draws those on screen.
+    log_lines: std::rc::Rc<Vec<String>>,
+    /// Where each of its entries starts (`logs::entry_starts`).
+    log_starts: std::rc::Rc<Vec<usize>>,
+    logs: gpui::ListState,
     /// Where the page shown is scrolled to (its bar).
     pub page_scroll: ScrollHandle,
 }
@@ -161,8 +165,9 @@ impl HostPages {
             confirm: None,
             name,
             ports,
-            logs_scroll: ScrollHandle::new(),
-            logs_len: 0,
+            log_lines: Default::default(),
+            log_starts: Default::default(),
+            logs: logs::list_state(),
             page_scroll: ScrollHandle::new(),
         };
         // A window opened over a host the app already knows shows it at
@@ -266,11 +271,7 @@ impl HostPages {
             }
         }
         if let Some(logs) = &s.logs {
-            let n = logs.lines().count();
-            if n != self.logs_len {
-                self.logs_len = n;
-                self.logs_scroll.scroll_to_bottom();
-            }
+            self.take_logs(logs);
         }
         let back = restarted(self.restarting, &s);
         self.snap = s;
@@ -499,8 +500,9 @@ impl HostPages {
 
     /// The pages' scroll areas, for what the keyboard moves to to be
     /// scrolled into view.
-    pub fn scroll_handles(&self) -> [ScrollHandle; 2] {
-        [self.page_scroll.clone(), self.logs_scroll.clone()]
+    pub fn scroll_handles(&self) -> [ScrollHandle; 1] {
+        // The Logs page's list holds nothing the keyboard moves to.
+        [self.page_scroll.clone()]
     }
 }
 

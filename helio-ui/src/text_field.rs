@@ -13,7 +13,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::theme::{Radius, Theme, Type};
+use crate::theme::{Metrics, Radius, Theme, Type};
 
 actions!(
     helio_text_field,
@@ -43,8 +43,6 @@ actions!(
         Enter,
         Newline,
         Escape,
-        Tab,
-        TabBack,
         ShowCharacterPalette,
     ]
 );
@@ -88,8 +86,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Enter, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("escape", Escape, c),
-        KeyBinding::new("tab", Tab, c),
-        KeyBinding::new("shift-tab", TabBack, c),
     ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([
@@ -488,14 +484,6 @@ impl TextField {
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(FieldEvent::Cancel);
-    }
-
-    fn tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_next(cx);
-    }
-
-    fn tab_back(&mut self, _: &TabBack, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus_prev(cx);
     }
 
     fn show_character_palette(
@@ -1005,7 +993,7 @@ impl Element for FieldElement {
             ElementInputHandler::new(bounds, self.field.clone()),
             cx,
         );
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.with_content_mask(Some(gpui::ContentMask::new(bounds)), |window| {
             for s in prepaint.selections.drain(..) {
                 window.paint_quad(fill(s, t.accent.opacity(0.35)));
             }
@@ -1079,7 +1067,11 @@ impl RenderOnce for Field {
         let focused = f.focus.is_focused(window);
         let disabled = f.disabled;
         let multiline = f.multiline;
-        let text_size = Type::BODY;
+        // A one-line field is a control among others (selects, steppers,
+        // buttons): as tall as they are, with their text. It was 32 points
+        // beside their 26.
+        let control = self.chrome && !multiline;
+        let text_size = if control { Type::SMALL } else { Type::BODY };
         let line_height = 18.0;
         let entity = self.field.clone();
         div()
@@ -1087,7 +1079,8 @@ impl RenderOnce for Field {
                 format!("field-{}", self.field.entity_id()).into(),
             ))
             .key_context(CONTEXT)
-            .track_focus(&f.focus)
+            // Tab reaches it, unless it is disabled.
+            .track_focus(&f.focus.clone().tab_stop(!disabled))
             .when(!disabled, |d| d.cursor(CursorStyle::IBeam))
             .on_action(window.listener_for(&entity, TextField::backspace))
             .on_action(window.listener_for(&entity, TextField::backspace_word))
@@ -1114,8 +1107,6 @@ impl RenderOnce for Field {
             .on_action(window.listener_for(&entity, TextField::enter))
             .on_action(window.listener_for(&entity, TextField::newline))
             .on_action(window.listener_for(&entity, TextField::escape))
-            .on_action(window.listener_for(&entity, TextField::tab))
-            .on_action(window.listener_for(&entity, TextField::tab_back))
             .on_action(window.listener_for(&entity, TextField::show_character_palette))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1138,8 +1129,8 @@ impl RenderOnce for Field {
             // shows which has the keyboard, and the ring when a key moved it.
             .when(self.chrome, |d| {
                 d.relative()
-                    .px(px(if multiline { 12.0 } else { 8.0 }))
-                    .py(px(if multiline { 10.0 } else { 6.0 }))
+                    .px(px(if multiline { 12.0 } else { 9.0 }))
+                    .py(px(if multiline { 10.0 } else { 3.0 }))
                     .rounded(px(if multiline { 8.0 } else { Radius::CONTROL }))
                     .bg(t.control)
                     .border_1()
@@ -1147,6 +1138,10 @@ impl RenderOnce for Field {
                     .when(focused && crate::focus::keyboard_focus(), |d| {
                         d.child(crate::focus::focus_ring(t, Radius::CONTROL, 2.0))
                     })
+            })
+            .when(control, |d| {
+                d.h(px(Metrics::CONTROL))
+                    .font_weight(gpui::FontWeight::MEDIUM)
             })
             .when(disabled, |d| d.opacity(0.6))
             .child(

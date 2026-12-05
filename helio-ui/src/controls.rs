@@ -55,6 +55,9 @@ pub struct Button {
     spinning: bool,
     tooltip: Option<SharedString>,
     on_click: Option<OnClick>,
+    /// Tab passes it by: what it does has a key of its own on what it is in
+    /// (a host card's "…", which the card's menu key opens).
+    skip_tab: bool,
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: Theme) -> Button {
@@ -69,6 +72,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: T
         spinning: false,
         tooltip: None,
         on_click: None,
+        skip_tab: false,
     }
 }
 
@@ -90,6 +94,7 @@ pub fn icon_button(
         spinning: false,
         tooltip: Some(tooltip.into()),
         on_click: None,
+        skip_tab: false,
     }
 }
 
@@ -142,6 +147,12 @@ impl Button {
         self.on_click = Some(Rc::new(f));
         self
     }
+
+    /// Not a stop for Tab (see `skip_tab`).
+    pub fn skip_tab(mut self) -> Self {
+        self.skip_tab = true;
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -149,8 +160,8 @@ impl RenderOnce for Button {
         let t = self.theme;
         // Tab reaches it, and Return or Space press it; a click leaves the
         // focus where it was, so a key pressed later does not press it again.
-        let focus =
-            (!self.disabled).then(|| focus_handle(format!("{:?}-focus", self.id), window, cx));
+        let focus = (!self.disabled && !self.skip_tab)
+            .then(|| focus_handle(format!("{:?}-focus", self.id), window, cx));
         let ring = focus.as_ref().is_some_and(|f| ringed(f, window));
         let icon_only = self.label.is_none();
         let (fill, hover, stroke, ink) = match self.kind {
@@ -944,8 +955,10 @@ impl MenuItem {
 }
 
 /// The menu's panel (place it with `anchored`). It fades in, rising into
-/// place, as a select's menu does.
-pub fn menu(id: &str, items: Vec<MenuItem>, t: Theme) -> impl IntoElement {
+/// place, as a select's menu does. `lit`: the item the arrows are on, lit as
+/// a hovered one is; what has the menu opened handles the keys (Up, Down,
+/// Return), as a select's button does.
+pub fn menu(id: &str, items: Vec<MenuItem>, lit: Option<usize>, t: Theme) -> impl IntoElement {
     let panel = floating(t)
         .min_w(px(200.0))
         .p(px(4.0))
@@ -962,6 +975,9 @@ pub fn menu(id: &str, items: Vec<MenuItem>, t: Theme) -> impl IntoElement {
                     .into_any_element()
             });
             let row = menu_row(ElementId::Name(format!("{id}-{i}").into()), t)
+                .when(lit == Some(i), |d| {
+                    d.bg(t.selected).border_color(t.selected_stroke)
+                })
                 .text_color(color)
                 .child(
                     div()

@@ -3,14 +3,15 @@
 //! `helio_agent::install`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, SharedString, Window,
+    div, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, FocusHandle, KeyDownEvent,
+    SharedString, Window,
 };
 use helio_agent::install::{self, State};
 use helio_agent::judge::{self, Checks};
 use helio_agent::providers::{self, AgentSettings, Approvals, Provider};
 use helio_ui::{
-    button, chip, field, rows, section, select, setting, stepper, switch, IconName, Ink, Theme,
-    Type,
+    button, chip, field, rows, section, select, setting, stepper, switch, IconName, Ink, Radius,
+    Theme, Type,
 };
 
 use crate::app::HelioApp;
@@ -32,58 +33,79 @@ impl HelioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.agents.check_providers();
         let selected = self.agents.settings.provider;
-        let providers = self
-            .agents
-            .availability
-            .clone()
+        let availability = self.agents.availability.clone();
+        // A radio group: one stop for Tab (the provider chosen), the arrows
+        // choosing the one above or below.
+        let focus: Vec<(FocusHandle, bool)> = availability
+            .iter()
+            .map(|(p, _)| self.focusable(format!("provider-{}", p.id()), cx))
+            .collect();
+        let order: Vec<(Provider, FocusHandle)> = availability
+            .iter()
+            .zip(&focus)
+            .map(|((p, _), (h, _))| (*p, h.clone()))
+            .collect();
+        let arrows = cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            let at = order.iter().position(|(_, h)| h.is_focused(window));
+            let Some(to) = helio_ui::arrow_step(e, at, order.len(), false) else {
+                return;
+            };
+            cx.stop_propagation();
+            helio_ui::keyboard_moved();
+            window.focus(&order[to].1, cx);
+            // At either end the arrow stays, and the model chosen with it.
+            if order[to].0 != this.agents.settings.provider {
+                this.choose_provider(order[to].0, cx);
+            }
+        });
+        let providers = availability
             .into_iter()
-            .map(|(p, state)| {
+            .zip(focus)
+            .map(|((p, state), (handle, ring))| {
                 let on = p == selected;
                 let detail: SharedString = match &state {
                     Ok(s) if p.is_subscription() => home_short(s).into(),
                     Ok(_) => "A key is saved or set in the environment.".into(),
                     Err(e) => e.clone().into(),
                 };
-                div()
-                    .id(ElementId::Name(format!("provider-{}", p.id()).into()))
-                    .min_h(px(helio_ui::Metrics::SETTINGS_ROW))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agents.settings.provider = p;
-                        this.agents.settings.model = p.models()[0].to_string();
-                        this.agents.key_note = None;
-                        this.agents.save_settings();
-                        this.agents.sync_program(cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(16.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(if on { t.primary } else { t.primary.alpha(0.25) })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(on, |d| {
-                                d.child(div().size(px(8.0)).rounded(px(4.0)).bg(t.primary))
-                            }),
-                    )
-                    .child(helio_ui::label_stack(p.label(), Some(detail), t))
-                    .child(if state.is_ok() {
-                        chip("Ready", t.ink(Ink::FRESH), t)
-                    } else {
-                        chip("Not set up", t.tertiary, t)
-                    })
-                    .into_any_element()
+                helio_ui::pressable(
+                    div().id(ElementId::Name(format!("provider-{}", p.id()).into())),
+                    &handle.tab_stop(on),
+                    ring,
+                    t,
+                    Radius::ROW,
+                    -2.0,
+                )
+                .min_h(px(helio_ui::Metrics::SETTINGS_ROW))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(t.hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_provider(p, cx)))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(16.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if on { t.primary } else { t.primary.alpha(0.25) })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(on, |d| {
+                            d.child(div().size(px(8.0)).rounded(px(4.0)).bg(t.primary))
+                        }),
+                )
+                .child(helio_ui::label_stack(p.label(), Some(detail), t))
+                .child(if state.is_ok() {
+                    chip("Ready", t.ink(Ink::FRESH), t)
+                } else {
+                    chip("Not set up", t.tertiary, t)
+                })
+                .into_any_element()
             });
 
         // What the chosen provider needs.
@@ -163,7 +185,7 @@ impl HelioApp {
                                             Ok(()) => "Forgotten.".into(),
                                             Err(e) => e.to_string(),
                                         });
-                                    this.agents.checked = None;
+                                    this.agents.check(vec![p], cx);
                                     cx.notify();
                                 }),
                             ))
@@ -250,7 +272,12 @@ impl HelioApp {
             .flex()
             .flex_col()
             .gap(px(20.0))
-            .child(section("Model", t).child(rows(providers, t)))
+            .child(section("Model", t).child(rows(providers, t).on_key_down(arrows)))
+            .child(helio_ui::footnote(
+                "Helio looks for Codex, Claude Code and Antigravity CLI as it opens: after \
+                    installing one, quit Helio and open it again.",
+                t,
+            ))
             .child(section(short(p), t).child(rows(needs, t)))
             .when(p == Provider::Openrouter, |d| {
                 d.child(helio_ui::footnote(
@@ -520,6 +547,16 @@ impl HelioApp {
                 setting(app.name(), Some(detail.into()), control, t).into_any_element()
             })
             .collect()
+    }
+
+    /// `p` chosen in Agent setup, with its first model.
+    fn choose_provider(&mut self, p: Provider, cx: &mut Context<Self>) {
+        self.agents.settings.provider = p;
+        self.agents.settings.model = p.models()[0].to_string();
+        self.agents.key_note = None;
+        self.agents.save_settings();
+        self.agents.sync_program(cx);
+        cx.notify();
     }
 
     /// What was done last, or the agents this looks for that are not here.
