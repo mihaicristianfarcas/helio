@@ -13,7 +13,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::theme::{Radius, Theme, Type};
+use crate::theme::{Metrics, Radius, Theme, Type};
 
 actions!(
     helio_text_field,
@@ -1079,7 +1079,11 @@ impl RenderOnce for Field {
         let focused = f.focus.is_focused(window);
         let disabled = f.disabled;
         let multiline = f.multiline;
-        let text_size = Type::BODY;
+        // A one-line field is a control among others (selects, steppers,
+        // buttons): as tall as they are, with their text. It was 32 points
+        // beside their 26.
+        let control = self.chrome && !multiline;
+        let text_size = if control { Type::SMALL } else { Type::BODY };
         let line_height = 18.0;
         let entity = self.field.clone();
         div()
@@ -1138,8 +1142,8 @@ impl RenderOnce for Field {
             // shows which has the keyboard, and the ring when a key moved it.
             .when(self.chrome, |d| {
                 d.relative()
-                    .px(px(if multiline { 12.0 } else { 8.0 }))
-                    .py(px(if multiline { 10.0 } else { 6.0 }))
+                    .px(px(if multiline { 12.0 } else { 9.0 }))
+                    .py(px(if multiline { 10.0 } else { 3.0 }))
                     .rounded(px(if multiline { 8.0 } else { Radius::CONTROL }))
                     .bg(t.control)
                     .border_1()
@@ -1147,6 +1151,10 @@ impl RenderOnce for Field {
                     .when(focused && crate::focus::keyboard_focus(), |d| {
                         d.child(crate::focus::focus_ring(t, Radius::CONTROL, 2.0))
                     })
+            })
+            .when(control, |d| {
+                d.h(px(Metrics::CONTROL))
+                    .font_weight(gpui::FontWeight::MEDIUM)
             })
             .when(disabled, |d| d.opacity(0.6))
             .child(
