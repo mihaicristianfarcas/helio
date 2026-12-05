@@ -90,6 +90,8 @@ pub struct HostPages {
     /// The Logs page's lines, as the host last sent them, and the list
     /// that draws those on screen.
     log_lines: std::rc::Rc<Vec<String>>,
+    /// Where each of its entries starts (`logs::entry_starts`).
+    log_starts: std::rc::Rc<Vec<usize>>,
     logs: gpui::ListState,
     /// Where the page shown is scrolled to (its bar).
     pub page_scroll: ScrollHandle,
@@ -165,6 +167,7 @@ impl HostPages {
             name,
             ports,
             log_lines: Default::default(),
+            log_starts: Default::default(),
             logs: logs::list_state(),
             page_scroll: ScrollHandle::new(),
         };

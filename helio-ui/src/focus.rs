@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 
 use gpui::{
     canvas, div, point, prelude::*, px, quad, size, App, BorderStyle, Bounds, DispatchPhase, Div,
-    ElementId, FocusHandle, HitboxBehavior, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollHandle, Stateful, Window,
+    ElementId, FocusHandle, HitboxBehavior, KeyDownEvent, List, ListState, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Stateful, Window,
 };
 
 use crate::theme::{rgba, Metrics, Theme};
@@ -187,16 +187,69 @@ pub fn step(key: &str, at: Option<usize>, count: usize, across: bool) -> Option<
     })
 }
 
+/// What a scroll bar follows: a scrolled div's handle, or a GPUI list's
+/// state. Offsets are GPUI's: negative as it scrolls down.
+pub trait Scrolls: Clone + 'static {
+    /// The height that shows.
+    fn view_height(&self) -> Pixels;
+    /// How far it scrolls.
+    fn max_y(&self) -> Pixels;
+    /// Where it is scrolled to.
+    fn offset_y(&self) -> Pixels;
+    fn set_offset_y(&self, y: Pixels);
+    /// The bar's thumb is taken, or let go.
+    fn dragging(&self, _held: bool) {}
+}
+
+impl Scrolls for ScrollHandle {
+    fn view_height(&self) -> Pixels {
+        self.bounds().size.height
+    }
+    fn max_y(&self) -> Pixels {
+        self.max_offset().y
+    }
+    fn offset_y(&self) -> Pixels {
+        self.offset().y
+    }
+    fn set_offset_y(&self, y: Pixels) {
+        self.set_offset(point(self.offset().x, y));
+    }
+}
+
+impl Scrolls for ListState {
+    fn view_height(&self) -> Pixels {
+        self.viewport_bounds().size.height
+    }
+    fn max_y(&self) -> Pixels {
+        self.max_offset_for_scrollbar().y
+    }
+    fn offset_y(&self) -> Pixels {
+        self.scroll_px_offset_for_scrollbar().y
+    }
+    fn set_offset_y(&self, y: Pixels) {
+        self.set_offset_from_scrollbar(point(px(0.0), y));
+    }
+    // The list's height holds still while its thumb is dragged, as lines
+    // that come into view are measured.
+    fn dragging(&self, held: bool) {
+        if held {
+            self.scrollbar_drag_started();
+        } else {
+            self.scrollbar_drag_ended();
+        }
+    }
+}
+
 /// A scroll area's bar, beside it (in a parent with `relative()`, after it):
 /// a thin thumb as long as the part that shows, when there is more than
 /// shows. Dragged, it scrolls; a click beside it jumps there.
-pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> impl IntoElement {
+pub fn scrollbar(id: impl Into<ElementId>, handle: &impl Scrolls, t: Theme) -> impl IntoElement {
     let (handle, id) = (handle.clone(), id.into());
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
-            let view = f32::from(handle.bounds().size.height);
-            let max = f32::from(handle.max_offset().y);
+            let view = f32::from(handle.view_height());
+            let max = f32::from(handle.max_y());
             if max <= 0.5 || view <= 0.0 {
                 return;
             }
@@ -209,7 +262,7 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
             let grab = window.use_keyed_state(id.clone(), cx, |_, _| None::<Pixels>);
             let dragging = grab.read(cx).is_some();
             let hovered = hitbox.is_hovered(window) || dragging;
-            let top = thumb(handle.offset().y);
+            let top = thumb(handle.offset_y());
             let width = if hovered { px(7.0) } else { px(5.0) };
             let rect = Bounds::new(
                 point(bounds.right() - width - px(3.0), top + px(2.0)),
@@ -223,10 +276,15 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
                 move |thumb_top: Pixels| {
                     let along = (f32::from(thumb_top - bounds.origin.y) / f32::from(room).max(1.0))
                         .clamp(0.0, 1.0);
-                    handle.set_offset(point(handle.offset().x, px(-(max * along))));
+                    handle.set_offset_y(px(-(max * along)));
                 }
             };
-            let (h, g, to) = (hitbox.clone(), grab.clone(), scroll_to.clone());
+            let (h, g, to, held) = (
+                hitbox.clone(),
+                grab.clone(),
+                scroll_to.clone(),
+                handle.clone(),
+            );
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !h.is_hovered(window) {
                     return;
@@ -236,6 +294,7 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
                 // the thumb comes there.
                 let on_thumb = y >= top && y <= top + length;
                 let at = if on_thumb { y - top } else { length / 2.0 };
+                held.dragging(true);
                 if !on_thumb {
                     to(y - at);
                 }
@@ -243,11 +302,12 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
                 cx.stop_propagation();
                 window.refresh();
             });
-            let (g, to) = (grab.clone(), scroll_to);
+            let (g, to, held) = (grab.clone(), scroll_to, handle.clone());
             window.on_mouse_event(move |e: &MouseMoveEvent, _, window, cx| {
                 if let Some(at) = *g.read(cx) {
                     if e.pressed_button.is_none() {
                         g.update(cx, |grab, _| *grab = None);
+                        held.dragging(false);
                     } else {
                         to(e.position.y - at);
                     }
@@ -257,6 +317,7 @@ pub fn scrollbar(id: impl Into<ElementId>, handle: &ScrollHandle, t: Theme) -> i
             window.on_mouse_event(move |_: &MouseUpEvent, _, window, cx| {
                 if grab.read(cx).is_some() {
                     grab.update(cx, |grab, _| *grab = None);
+                    handle.dragging(false);
                     window.refresh();
                 }
             });
@@ -283,6 +344,22 @@ pub fn scrolled(
         .relative()
         .child(area.fade_y(px(Metrics::EDGE_FADE)))
         .child(scrollbar(bar, scroll, t))
+}
+
+/// `scrolled` for a GPUI list, which lays out only what shows: a long page
+/// (the host's Logs).
+pub fn scrolled_list(
+    list: List,
+    bar: impl Into<ElementId>,
+    state: &ListState,
+    t: Theme,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .child(list.size_full().fade_y(px(Metrics::EDGE_FADE)))
+        .child(scrollbar(bar, state, t))
 }
 
 #[cfg(test)]
@@ -323,5 +400,55 @@ mod tests {
         assert!(keyboard_focus());
         assert!(clicked());
         assert!(!keyboard_focus() && !clicked());
+    }
+    /// A page of 100 lines 20 points high in a list 200 points high, its bar
+    /// beside it: as the host's Logs page is.
+    struct Lines {
+        state: ListState,
+    }
+
+    impl Render for Lines {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let items = gpui::list(self.state.clone(), |_, _, _| {
+                div().w_full().h(px(20.0)).into_any_element()
+            });
+            div().size_full().child(
+                div()
+                    .w(px(300.0))
+                    .h(px(200.0))
+                    .flex()
+                    .flex_col()
+                    .child(scrolled_list(items, "bar", &self.state, Theme::dark())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_lists_bar_scrolls_it_and_holds_its_height_while_held(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        let state = ListState::new(100, gpui::ListAlignment::Top, px(0.0)).measure_all();
+        let (_, cx) = cx.add_window_view(|_, _| Lines {
+            state: state.clone(),
+        });
+        cx.run_until_parked();
+        let scrolled = || -state.scroll_px_offset_for_scrollbar().y;
+        let none = Modifiers::none();
+        // 2000 points in 200: the thumb is 28 points high (its least), at the
+        // top. Pressed below it, it comes there by its middle: the end.
+        cx.simulate_mouse_down(point(px(294.0), px(186.0)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(scrolled(), px(1800.0));
+        assert!(
+            state.is_scrollbar_dragging(),
+            "held, the list's height holds"
+        );
+        // Dragged halfway up the bar's room, halfway down the page.
+        cx.simulate_mouse_move(point(px(294.0), px(100.0)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(scrolled(), px(900.0));
+        cx.simulate_mouse_up(point(px(294.0), px(100.0)), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert!(!state.is_scrollbar_dragging(), "let go");
+        assert_eq!(scrolled(), px(900.0));
     }
 }

@@ -21,7 +21,7 @@ action on a page. Light and dark follow the system
   out, cubic; `Glide`, the sliding pill), the keyboard (`focus`: Tab order,
   the ring shown only after a key moved the focus, arrows in groups, the
   scroll bar, and what scrolls fading out over 20 points toward an edge it
-  goes on past: `scrolled`, `Metrics::EDGE_FADE`), the window's parts
+  goes on past: `scrolled`, `scrolled_list`, `Metrics::EDGE_FADE`), the window's parts
   (`chrome`: sidebar, rows, pages), one line-icon family (24×24, 1.75 pt round strokes), the controls (buttons,
   icon buttons, switch, segmented control, select menu, slider, stepper,
   text field with IME, menus, sheets, cards and setting rows, choice rows,
@@ -133,7 +133,9 @@ the logs, reporting an issue).
     pairs) and what the device may do once paired; then the paired devices
     and agents, each with a button that names what it may do and opens the
     sheet that sets each permission, and unpairable.
-  - **Logs**: the last 400 lines of the host's log, following its end.
+  - **Logs**: the last 400 lines of the host's log, on the page itself,
+    the newest first: new lines come in under the header (Copy copies the
+    log in its own order), and those scrolled to stay where they are.
 - **Settings**: Helio's own pages, **Hosting** with the switch and what the
   system must allow for it. While hosting is on, the host's own settings
   follow Helio's on the page of their kind (`HostPages::settings_for`): its
@@ -283,9 +285,12 @@ not use. On Linux GPUI needs fontconfig, freetype, xkbcommon, Wayland and
 xcb development packages (see [install.md](install.md#building-from-source)).
 
 A scrolled `div` lays out every child on each frame of a scroll, shown or
-not: a long one is GPUI's `list` instead, which lays out only what shows.
-The Logs page is one (its 400 lines took most of a frame at 120 Hz), and
-follows the log's end until scrolled away from it.
+not: a long one is GPUI's `list` instead, which lays out only what shows
+(`scrolled_list`, with the same fades and bar as `scrolled`). The Logs page
+is one, its header the list's first item and each entry one more (its 400
+lines took most of a frame at 120 Hz); as the log moves on, it splices
+entries in under the header and off its foot, and GPUI keeps the place
+scrolled to.
 
 ## Checking it without clicking
 
