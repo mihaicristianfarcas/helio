@@ -204,11 +204,7 @@ impl HelioApp {
         let group: SharedString = format!("host-{}", item.id).into();
         let (status, tint, busy) = status(item, waking, t);
         let off = item.online == Some(false) && item.is_paired();
-        let glyph = if item.is_mac() {
-            IconName::Laptop
-        } else {
-            IconName::Monitor
-        };
+        let glyph = item.system().icon();
         let open = item.clone();
         let right = item.clone();
         let more = item.clone();

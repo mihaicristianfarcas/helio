@@ -27,6 +27,15 @@ answers others on that provider's network.
 The client's own tunnel port is chosen once and kept (`port` in its data
 folder), so its NAT keeps giving it the same public port.
 
+On the local network the host announces `_helio._udp.local.` by mDNS, with
+its tunnel port and TXT records for its short id (`id`), its pairing port
+(`pair`), the record's version (`v`), its system (`os`: `windows`, `macos`
+or `linux`), a Linux host's distribution (`distro`, os-release's `ID`, such
+as `ubuntu`) and the hardware addresses to wake it by (`mac`)
+(`helio-pairing/src/discovery.rs`). Helio keeps a paired host's local
+address, wake addresses and system in `hosts.toml`, so an asleep host's
+card still shows its system's mark.
+
 ## What Moonlight + Sunshine/Apollo do, and why it is not enough
 
 Sunshine asks the router for a port mapping over UPnP (when its `upnp`

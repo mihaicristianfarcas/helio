@@ -183,6 +183,13 @@ pub struct KnownHost {
     /// announced them on the local network: what Wake-on-LAN sends to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wake: Vec<String>,
+    /// Its system ("windows", "macos", "linux") and, on Linux, its
+    /// distribution ("ubuntu"), as it last announced them on the local
+    /// network: the window shows its mark while it is away or asleep too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub os: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub distro: String,
     pub x25519: String,
     pub mlkem: String,
     pub paired_at: u64,
@@ -199,6 +206,8 @@ impl KnownHost {
             rendezvous_secret: None,
             wan_addresses: Vec::new(),
             wake: Vec::new(),
+            os: String::new(),
+            distro: String::new(),
             x25519: x25519.to_string(),
             mlkem: mlkem.to_string(),
             paired_at: 0,
@@ -396,6 +405,22 @@ impl Hosts {
         })
     }
 
+    /// Remember the system the host announced (and its distribution). True
+    /// if it changed; a record without one changes nothing.
+    pub fn set_system(&mut self, x25519: &str, os: &str, distro: &str) -> std::io::Result<bool> {
+        self.modify(|list| {
+            let Some(h) = list.iter_mut().find(|h| h.x25519 == x25519) else {
+                return false;
+            };
+            if os.is_empty() || (h.os.as_str(), h.distro.as_str()) == (os, distro) {
+                return false;
+            }
+            h.os = os.to_string();
+            h.distro = distro.to_string();
+            true
+        })
+    }
+
     /// Remember where the host's rendezvous record says it is. True if it
     /// changed.
     pub fn set_wan_addresses(
@@ -533,6 +558,31 @@ pub(crate) mod tests {
             .upsert(KnownHost::by_hand("other", "192.168.1.20:47800", "x", "m"))
             .unwrap();
         assert_eq!(Hosts::load(&dir).list().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hosts_system_is_kept_until_it_announces_another() {
+        let dir = scratch("hosts-system");
+        let mut hosts = Hosts::load(&dir);
+        hosts
+            .upsert(KnownHost::by_hand("acer", "192.168.1.20:47800", "x", "m"))
+            .unwrap();
+        assert!(hosts.set_system("x", "linux", "ubuntu").unwrap());
+        assert!(!hosts.set_system("x", "linux", "ubuntu").unwrap());
+        // A record without a system (an older host's) leaves it as it was.
+        assert!(!hosts.set_system("x", "", "").unwrap());
+        let kept = Hosts::load(&dir);
+        let h = &kept.list()[0];
+        assert_eq!((h.os.as_str(), h.distro.as_str()), ("linux", "ubuntu"));
+        // A file from before the system was kept reads with none.
+        std::fs::write(
+            dir.join("hosts.toml"),
+            "[[host]]\nname = \"old\"\naddress = \"192.168.1.21:47800\"\nx25519 = \"y\"\n\
+             mlkem = \"n\"\npaired_at = 0\n",
+        )
+        .unwrap();
+        assert_eq!(Hosts::load(&dir).list()[0].os, "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
