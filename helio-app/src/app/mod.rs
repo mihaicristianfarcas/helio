@@ -648,6 +648,9 @@ impl HelioApp {
         if self.page != page {
             tracing::debug!(?page, "page");
             self.page_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+            if page == Page::Settings(Tab::Agents) {
+                self.agents.check_mcp(cx);
+            }
         }
         self.page = page;
         self.menu = None;

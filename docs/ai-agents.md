@@ -102,6 +102,11 @@ menu):
 | OpenRouter API key | the actions offered as functions | a key; any model with tools and images (`:free` models cost nothing) |
 | OpenAI-compatible endpoint | the same, against your URL | Ollama, LM Studio, a gateway |
 
+Helio looks for Codex, Claude Code and Antigravity CLI as it opens, off its
+window's thread (finding Codex or Antigravity CLI runs it for its version): one
+installed while Helio runs is found once you quit Helio and open it again. A
+program set under **Program** is looked at as you set it.
+
 A turn stops after **60 actions or 15 minutes** by default; both, the
 display size (1280x800 by default) and when to ask for your go-ahead are
 settings. `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` point the API loops at
