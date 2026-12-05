@@ -43,6 +43,7 @@ pub fn bind_keys(cx: &mut App) {
 /// ring shown. `within`: a sheet's handle, while one is open; the focus
 /// goes round the stops inside it, never to the page under it.
 pub fn tab(back: bool, within: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
+    let was = window.focused(cx);
     let mut first = None;
     for _ in 0..MOST_STOPS {
         if back {
@@ -52,7 +53,9 @@ pub fn tab(back: bool, within: Option<&FocusHandle>, window: &mut Window, cx: &m
         }
         let now = window.focused(cx);
         if within.is_none_or(|w| w.contains_focused(window, cx)) {
-            break;
+            keyboard_moved();
+            window.refresh();
+            return;
         }
         // Round every stop once, and none was inside.
         if now.is_none() || first.is_some() && first == now {
@@ -60,8 +63,11 @@ pub fn tab(back: bool, within: Option<&FocusHandle>, window: &mut Window, cx: &m
         }
         first = first.or(now);
     }
-    keyboard_moved();
-    window.refresh();
+    // Nothing in the sheet to go to: the keyboard stays where it was, in
+    // it, not on the page under it.
+    if let Some(was) = was {
+        window.focus(&was, cx);
+    }
 }
 
 /// Something clicked that is not one of the controls (a card, a row, a
