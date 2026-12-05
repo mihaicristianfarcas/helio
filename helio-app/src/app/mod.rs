@@ -16,6 +16,7 @@
 mod actions;
 mod demo;
 mod desktop;
+mod keyboard;
 mod layout;
 mod sheets;
 mod sidebar;
@@ -299,7 +300,19 @@ pub struct HelioApp {
     /// The sidebar's rows' focus handles, by row, and what has the
     /// keyboard as the window is drawn (its ring shows when a key moved it).
     nav_focus: std::collections::HashMap<usize, FocusHandle>,
-    focused: Option<FocusHandle>,
+    pub(crate) focused: Option<FocusHandle>,
+    /// The focus handles of what is clicked that is not a control (a
+    /// host's card, a link, a row), by id (`HelioApp::focusable`).
+    focusables: std::collections::HashMap<SharedString, FocusHandle>,
+    /// Around the sheet open, to keep Tab in it; whether one was drawn last,
+    /// and what had the keyboard before it opened, to give it back
+    /// (`HelioApp::sheet_keyboard`).
+    sheet_focus: FocusHandle,
+    sheet_drawn: bool,
+    before_sheet: Option<FocusHandle>,
+    /// The item of a host's menu the arrows are on (opened from the
+    /// keyboard, the first).
+    pub(crate) menu_lit: Option<usize>,
     /// How wide the panels are, and where the window is, kept for the next
     /// time it opens.
     layout: layout::LayoutState,
@@ -414,6 +427,11 @@ impl HelioApp {
             host: None,
             nav_focus: std::collections::HashMap::new(),
             focused: None,
+            focusables: std::collections::HashMap::new(),
+            sheet_focus: cx.focus_handle(),
+            sheet_drawn: false,
+            before_sheet: None,
+            menu_lit: None,
             page: if setup.showing() {
                 Page::Setup
             } else {
@@ -974,7 +992,7 @@ impl HelioApp {
         cx.notify();
     }
 
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The topmost thing open closes: a menu, a sheet, pairing, a page.
         let host_sheet = self.shows_host_sheets()
             && self
@@ -994,7 +1012,8 @@ impl HelioApp {
                 self.page,
                 Page::Settings(_) | Page::Agents | Page::Desktop(_)
             ) {
-                self.page = Page::Hosts;
+                // The keyboard with it, as ⌘1 takes it.
+                self.go_by_key(Page::Hosts, window, cx);
             } else if self.page == Page::Setup {
                 // Escape in setup is Skip: the defaults.
                 self.finish_setup(cx);
@@ -1054,6 +1073,16 @@ impl Render for HelioApp {
                 .clone()
                 .and_then(|h| h.update(cx, |h, cx| h.render_sheet(t, window, cx)));
         }
+        self.sheet_keyboard(sheet.is_some(), window, cx);
+        // As large as the window, as the sheet's scrim is: the scrim fills
+        // what it is in.
+        let sheet = sheet.map(|s| {
+            div()
+                .absolute()
+                .inset_0()
+                .track_focus(&self.sheet_focus)
+                .child(s)
+        });
         let menu = self.host_menu(t, cx);
         helio_ui::scroll_areas(areas);
         // Each page fades in as it is picked, as the sidebar's pill slides to
@@ -1067,6 +1096,21 @@ impl Render for HelioApp {
         let setup = self.page == Page::Setup;
         let sidebar_divider = (!setup).then(|| self.sidebar_divider(cx));
         self.on_actions(div().key_context("HelioApp").track_focus(&self.focus), cx)
+            .on_action(
+                cx.listener(|this, _: &helio_ui::FocusNext, window, cx| {
+                    this.tab(false, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &helio_ui::FocusPrevious, window, cx| {
+                    this.tab(true, window, cx)
+                }),
+            )
+            .capture_key_down(
+                cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                    this.menu_keys(e, window, cx)
+                }),
+            )
             .on_drag_move(cx.listener(
                 |this, e: &gpui::DragMoveEvent<helio_ui::DividerDrag>, window, cx| {
                     this.drag_divider(f32::from(e.event.position.x), window, cx)

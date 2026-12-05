@@ -248,8 +248,14 @@ impl HelioApp {
         None
     }
 
-    pub(super) fn host_menu(&mut self, t: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (item, at) = self.menu.clone()?;
+    /// What a host's menu offers, in its order: what a click or Return on
+    /// one does.
+    pub(super) fn host_menu_items(
+        &self,
+        item: &Item,
+        cx: &mut Context<Self>,
+    ) -> Vec<helio_ui::MenuItem> {
+        let item = item.clone();
         let mut items = Vec::new();
         let it = item_action;
         if item.can_wake() && item.online != Some(true) {
@@ -296,6 +302,12 @@ impl HelioApp {
                 .separated(),
             );
         }
+        items
+    }
+
+    pub(super) fn host_menu(&mut self, t: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (item, at) = self.menu.clone()?;
+        let items = self.host_menu_items(&item, cx);
         let close = cx.listener(|this: &mut HelioApp, _: &gpui::MouseDownEvent, _, cx| {
             this.menu = None;
             cx.notify();
@@ -309,7 +321,7 @@ impl HelioApp {
                         div()
                             .occlude()
                             .on_mouse_down_out(close)
-                            .child(helio_ui::menu("host-menu", items, t)),
+                            .child(helio_ui::menu("host-menu", items, self.menu_lit, t)),
                     ),
             )
             .priority(helio_ui::Layer::MENU)

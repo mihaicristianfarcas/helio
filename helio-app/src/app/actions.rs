@@ -1,5 +1,6 @@
-//! What the menu bar's items and their keys do in the window: its pages,
-//! adding a host, looking again, Check for Updates, Escape. Quit, Hide and
+//! What the menu bar's items and their keys do in the window: its pages
+//! (the keyboard going to the page's row in the sidebar), adding a host,
+//! looking again, Check for Updates, Escape. Quit, Hide and
 //! the window's own (Close, Minimize, Zoom) are the app's, in
 //! `helio_ui::menus`.
 
@@ -13,61 +14,56 @@ use super::{HelioApp, Page};
 impl HelioApp {
     /// The window's actions, on its root element.
     pub(super) fn on_actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
-        root.on_action(
-            cx.listener(|this, _: &crate::OpenSettings, _, cx| {
-                this.open_settings(Tab::General, cx)
-            }),
-        )
-        .on_action(
-            cx.listener(|this, _: &crate::ShowGeneral, _, cx| this.open_settings(Tab::General, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &crate::ShowVideo, _, cx| this.open_settings(Tab::Video, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &crate::ShowAudio, _, cx| this.open_settings(Tab::Audio, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &crate::ShowInput, _, cx| this.open_settings(Tab::Input, cx)),
-        )
-        .on_action(
-            cx.listener(|this, _: &crate::ShowAgentSetup, _, cx| {
-                this.open_settings(Tab::Agents, cx)
-            }),
-        )
+        root.on_action(cx.listener(|this, _: &crate::OpenSettings, window, cx| {
+            this.go_by_key(Page::Settings(Tab::General), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ShowGeneral, window, cx| {
+            this.go_by_key(Page::Settings(Tab::General), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ShowVideo, window, cx| {
+            this.go_by_key(Page::Settings(Tab::Video), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ShowAudio, window, cx| {
+            this.go_by_key(Page::Settings(Tab::Audio), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ShowInput, window, cx| {
+            this.go_by_key(Page::Settings(Tab::Input), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &crate::ShowAgentSetup, window, cx| {
+            this.go_by_key(Page::Settings(Tab::Agents), window, cx)
+        }))
         .on_action(
             cx.listener(|this, _: &menus::CheckForUpdates, _, cx| this.show_updates(true, cx)),
         )
-        .on_action(cx.listener(|this, _: &crate::ShowHostingSettings, _, cx| {
-            this.open_settings(Tab::Hosting, cx)
+        .on_action(
+            cx.listener(|this, _: &crate::ShowHostingSettings, window, cx| {
+                this.go_by_key(Page::Settings(Tab::Hosting), window, cx)
+            }),
+        )
+        .on_action(cx.listener(|this, _: &crate::ShowUpdates, window, cx| {
+            this.go_by_key(Page::Settings(Tab::Updates), window, cx)
         }))
         .on_action(
-            cx.listener(|this, _: &crate::ShowUpdates, _, cx| this.open_settings(Tab::Updates, cx)),
+            cx.listener(|this, _: &crate::ShowThisComputer, window, cx| {
+                this.go_by_key(Page::Host(crate::host::Page::Overview), window, cx)
+            }),
         )
-        .on_action(cx.listener(|this, _: &crate::ShowThisComputer, _, cx| {
-            this.set_page(Page::Host(crate::host::Page::Overview), cx)
+        .on_action(cx.listener(|this, _: &crate::ShowDevices, window, cx| {
+            this.go_by_key(Page::Host(crate::host::Page::Devices), window, cx)
         }))
-        .on_action(cx.listener(|this, _: &crate::ShowDevices, _, cx| {
-            this.set_page(Page::Host(crate::host::Page::Devices), cx)
+        .on_action(cx.listener(|this, _: &crate::ShowHosts, window, cx| {
+            this.go_by_key(Page::Hosts, window, cx)
         }))
-        .on_action(cx.listener(|this, _: &crate::ShowHosts, _, cx| this.set_page(Page::Hosts, cx)))
-        .on_action(
-            cx.listener(|this, _: &crate::ShowAgents, _, cx| this.set_page(Page::Agents, cx)),
-        )
+        .on_action(cx.listener(|this, _: &crate::ShowAgents, window, cx| {
+            this.go_by_key(Page::Agents, window, cx)
+        }))
         .on_action(cx.listener(|this, _: &crate::Refresh, _, cx| this.refresh(cx)))
         .on_action(cx.listener(|this, _: &crate::AddHost, window, cx| {
             if !this.sheet_open() {
                 this.show_add_host(window, cx)
             }
         }))
-        .on_action(cx.listener(|this, _: &crate::Dismiss, _, cx| this.dismiss(cx)))
-    }
-
-    /// A settings page from the menu bar or its key (not over a sheet).
-    fn open_settings(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        if !self.sheet_open() {
-            self.set_page(Page::Settings(tab), cx)
-        }
+        .on_action(cx.listener(|this, _: &crate::Dismiss, window, cx| this.dismiss(window, cx)))
     }
 
     /// Open the update sheet. `ask`: GitHub is asked now (Check for

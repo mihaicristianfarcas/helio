@@ -1,10 +1,17 @@
 //! Moonlight's PC list: every paired host and every host seen on the network,
 //! as quiet cards. A click streams (or wakes, or pairs); a right click, or
 //! the card's "…", has the rest.
+//!
+//! From the keyboard the cards are one stop for Tab, the arrows going
+//! across and down them; Return or Space is the click, ⇧F10 (or the menu
+//! key) opens the card's menu, and ⌘⌫ (Ctrl+Backspace) asks to unpair it.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, ElementId, FontWeight, MouseButton, MouseDownEvent,
-    SharedString, Window,
+    canvas, div, prelude::*, px, AnyElement, Bounds, Context, ElementId, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, SharedString, Window,
 };
 use helio_ui::{
     button, icon, icon_button, rows, section, setting, spinner, IconName, Ink, Metrics, Radius,
@@ -93,12 +100,34 @@ impl HelioApp {
             "A click streams at {w} × {h}, {fps} FPS, {}.",
             mbps(self.prefs.bitrate(&native))
         );
-        let cards: Vec<AnyElement> = self
-            .model
-            .items
-            .clone()
+        let items = self.model.items.clone();
+        let cols = columns(self.page_room(window));
+        // One stop for Tab: the card with the keyboard (else the first).
+        let focus: Vec<(FocusHandle, bool)> = items
             .iter()
-            .map(|item| self.card(item, t, cx).into_any_element())
+            .map(|i| self.focusable(format!("host-card-{}", i.id), cx))
+            .collect();
+        let handles: Vec<FocusHandle> = focus.iter().map(|(h, _)| h.clone()).collect();
+        let stop = handles
+            .iter()
+            .position(|h| self.focused.as_ref() == Some(h))
+            .unwrap_or(0);
+        let arrows = cx.listener(move |_, e: &KeyDownEvent, window, cx| {
+            let at = handles.iter().position(|h| h.is_focused(window));
+            let Some(to) = grid_step(e, at, handles.len(), usize::from(cols)) else {
+                return;
+            };
+            cx.stop_propagation();
+            helio_ui::keyboard_moved();
+            window.focus(&handles[to], cx);
+            cx.notify();
+        });
+        let video_link = self.focusable("hosts-video-settings", cx);
+        let cards: Vec<AnyElement> = items
+            .iter()
+            .zip(focus)
+            .enumerate()
+            .map(|(i, (item, focus))| self.card(item, focus, i == stop, t, cx).into_any_element())
             .collect();
         div()
             .size_full()
@@ -123,8 +152,9 @@ impl HelioApp {
                     .child(
                         div()
                             .grid()
-                            .grid_cols(columns(self.page_room(window)))
+                            .grid_cols(cols)
                             .gap(px(CARD_GAP))
+                            .on_key_down(arrows)
                             .children(cards),
                     )
                     .child(
@@ -136,23 +166,40 @@ impl HelioApp {
                             .text_color(t.tertiary)
                             .child(icon(IconName::Display, 13.0, t.tertiary))
                             .child(summary)
-                            .child(
-                                div()
-                                    .id("hosts-video-settings")
-                                    .text_color(t.secondary)
-                                    .cursor_pointer()
-                                    .hover(|s| s.text_color(t.primary))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.set_page(Page::Settings(Tab::Video), cx)
-                                    }))
-                                    .child("Video settings"),
-                            ),
+                            .child({
+                                let (focus, ring) = video_link.clone();
+                                helio_ui::pressable(
+                                    div().id("hosts-video-settings"),
+                                    &focus,
+                                    ring,
+                                    t,
+                                    Radius::CHIP,
+                                    3.0,
+                                )
+                                .text_color(t.secondary)
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(t.primary))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.go_by_key(Page::Settings(Tab::Video), window, cx)
+                                }))
+                                .child("Video settings")
+                            }),
                     ),
             ))
             .into_any_element()
     }
 
-    fn card(&mut self, item: &Item, t: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A host's card. `focus`: its focus handle, and whether it shows its
+    /// ring; `stop`: whether it is the grid's stop for Tab.
+    fn card(
+        &mut self,
+        item: &Item,
+        focus: (FocusHandle, bool),
+        stop: bool,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (focus, ring) = focus;
         let waking = self.model.is_waking(item);
         let group: SharedString = format!("host-{}", item.id).into();
         let (status, tint, busy) = status(item, waking, t);
@@ -165,6 +212,10 @@ impl HelioApp {
         let open = item.clone();
         let right = item.clone();
         let more = item.clone();
+        let keyed = item.clone();
+        // Where the card is, for its menu opened from the keyboard.
+        let drawn_at: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+        let menu_at = drawn_at.clone();
         let hint = if !item.is_paired() {
             "Pair"
         } else if item.offline_but_wakeable() {
@@ -190,14 +241,50 @@ impl HelioApp {
             .hover(|s| s.bg(t.control_hover).border_color(t.primary.alpha(0.13)))
             .active(|s| s.opacity(0.85))
             .when(open_menu, |d| d.border_color(t.primary.alpha(0.18)))
+            .track_focus(&focus.tab_stop(stop))
             .on_click(cx.listener(move |this, _, window, cx| this.open(&open, window, cx)))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let m = &k.modifiers;
+                let menu_key = k.key == "menu"
+                    || k.key == "f10" && m.shift && !(m.platform || m.control || m.alt);
+                if menu_key {
+                    // As the "…" opens it, at the card's top right corner,
+                    // the arrows on its first item.
+                    let at = menu_at
+                        .get()
+                        .map(|b| gpui::point(b.right() - px(40.0), b.top() + px(40.0)))
+                        .unwrap_or_default();
+                    this.menu = Some((keyed.clone(), at));
+                    this.menu_lit = Some(0);
+                } else if k.key == "backspace"
+                    && m.secondary()
+                    && !(m.shift || m.alt)
+                    && keyed.is_paired()
+                {
+                    this.confirm_unpair(&keyed, cx);
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     this.menu = Some((right.clone(), e.position));
+                    this.menu_lit = None;
                     cx.notify();
                 }),
             )
+            .child(
+                canvas(move |b, _, _| drawn_at.set(Some(b)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .when(ring, |d| {
+                d.child(helio_ui::focus_ring(t, Radius::PANEL, 2.0))
+            })
             // The computer, dimmed while it is off; a lock until it is paired.
             .child(
                 div()
@@ -264,6 +351,7 @@ impl HelioApp {
                             .text_size(px(Type::DETAIL))
                             .text_color(t.secondary)
                             .group_hover(group.clone(), |s| s.opacity(0.0))
+                            .when(ring, |d| d.opacity(0.0))
                             .child(if busy {
                                 spinner(ElementId::Name(format!("{group}-spin").into()), 10.0, tint)
                                     .into_any_element()
@@ -280,7 +368,9 @@ impl HelioApp {
                             .justify_center()
                             .items_center()
                             .gap(px(4.0))
-                            .opacity(0.0)
+                            // Hovered, or with the keyboard: what a click,
+                            // or Return, does.
+                            .opacity(if ring { 1.0 } else { 0.0 })
                             .group_hover(group.clone(), |s| s.opacity(1.0))
                             .text_size(px(Type::DETAIL))
                             .font_weight(FontWeight::MEDIUM)
@@ -303,10 +393,13 @@ impl HelioApp {
                             "More",
                             t,
                         )
+                        // The card's menu key opens it from the keyboard.
+                        .skip_tab()
                         .on_click(cx.listener(
                             move |this, e: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.menu = Some((more.clone(), e.position()));
+                                this.menu_lit = None;
                                 cx.notify();
                             },
                         )),
@@ -403,5 +496,68 @@ fn status(item: &Item, waking: bool, t: Theme) -> (&'static str, gpui::Rgba, boo
         Some(false) if item.can_wake() => ("Asleep, click to wake", Ink::IDLE, false),
         Some(false) => ("Offline", Ink::IDLE, false),
         None => ("Checking…", t.quaternary, true),
+    }
+}
+
+/// The arrows (Home, End) in the grid of cards, with no modifier down:
+/// see [`grid_move`].
+fn grid_step(e: &KeyDownEvent, at: Option<usize>, count: usize, cols: usize) -> Option<usize> {
+    let m = &e.keystroke.modifiers;
+    if m.platform || m.alt || m.control || m.shift {
+        return None;
+    }
+    grid_move(&e.keystroke.key, at?, count, cols)
+}
+
+/// `key` in a grid of `count` cards `cols` across, the `at`th with the
+/// keyboard: the card it goes to. Left and Right go along the cards, Up and
+/// Down a row, stopping at the ends (Down on the row above a short last row
+/// goes to its last card), Home and End to the first and the last.
+fn grid_move(key: &str, at: usize, count: usize, cols: usize) -> Option<usize> {
+    let (last, cols) = (count.checked_sub(1)?, cols.max(1));
+    let to = match key {
+        "left" => at.saturating_sub(1),
+        "right" => (at + 1).min(last),
+        "up" if at >= cols => at - cols,
+        "up" => at,
+        "down" if at + cols <= last => at + cols,
+        "down" if at / cols < last / cols => last,
+        "down" => at,
+        "home" => 0,
+        "end" => last,
+        _ => return None,
+    };
+    Some(to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grid_move;
+
+    #[test]
+    fn the_arrows_go_along_and_down_the_cards_and_stop_at_the_ends() {
+        // Seven cards, three across: rows 0-2, 3-5, 6.
+        assert_eq!(grid_move("right", 2, 7, 3), Some(3));
+        assert_eq!(grid_move("left", 0, 7, 3), Some(0));
+        assert_eq!(grid_move("right", 6, 7, 3), Some(6));
+        assert_eq!(grid_move("down", 1, 7, 3), Some(4));
+        assert_eq!(grid_move("up", 4, 7, 3), Some(1));
+        assert_eq!(grid_move("up", 1, 7, 3), Some(1));
+        assert_eq!(grid_move("home", 5, 7, 3), Some(0));
+        assert_eq!(grid_move("end", 0, 7, 3), Some(6));
+    }
+
+    #[test]
+    fn down_above_a_short_last_row_goes_to_its_last_card() {
+        assert_eq!(grid_move("down", 5, 7, 3), Some(6));
+        assert_eq!(grid_move("down", 6, 7, 3), Some(6));
+        // Four cards, three across: from the second, the fourth.
+        assert_eq!(grid_move("down", 1, 4, 3), Some(3));
+    }
+
+    #[test]
+    fn no_cards_and_other_keys_move_nothing() {
+        assert_eq!(grid_move("down", 0, 0, 3), None);
+        assert_eq!(grid_move("a", 0, 4, 3), None);
     }
 }

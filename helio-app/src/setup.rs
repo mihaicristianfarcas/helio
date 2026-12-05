@@ -17,10 +17,13 @@
 //! permission is asked for when it is first needed. Playing only never asks
 //! for the screen, the input or an administrator.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, FocusHandle, FontWeight, KeyDownEvent, SharedString,
+    Window,
+};
 use helio_ui::{
     button, choice_row, footnote, icon, page_header, rows, section, ButtonKind, IconName, Metrics,
-    Theme, Type,
+    Radius, Theme, Type,
 };
 
 use crate::app::{HelioApp, Page};
@@ -254,7 +257,7 @@ impl HelioApp {
                         .bg(if on { t.accent } else { t.quaternary })
                         .into_any_element()
                 };
-                div()
+                let pill = div()
                     .id(SharedString::from(format!("setup-step-{}", s.name())))
                     .flex()
                     .items_center()
@@ -267,7 +270,15 @@ impl HelioApp {
                             .on_click(cx.listener(move |this, _, _, cx| this.setup_go(s, cx)))
                     })
                     .child(div().w(px(12.0)).flex().justify_center().child(mark))
-                    .child(s.title())
+                    .child(s.title());
+                helio_ui::reachable(
+                    format!("setup-step-{}", s.name()),
+                    pill,
+                    t,
+                    Radius::CHIP,
+                    4.0,
+                )
+                .when_reachable(!on)
             }));
         let back = self.setup.back();
         let footer = div()
@@ -430,16 +441,47 @@ impl HelioApp {
                 format!("Play your others from here, and let them play this {device}."),
             ),
         ];
+        // A radio group: one stop for Tab (the answer chosen), the arrows
+        // choosing the one above or below.
+        let focus: Vec<(FocusHandle, bool)> = answers
+            .iter()
+            .map(|(u, ..)| self.focusable(format!("setup-use-{}", u.name()), cx))
+            .collect();
+        let order: Vec<(Use, FocusHandle)> = answers
+            .iter()
+            .zip(&focus)
+            .map(|((u, ..), (h, _))| (*u, h.clone()))
+            .collect();
+        let arrows = cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+            let at = order.iter().position(|(_, h)| h.is_focused(window));
+            let Some(to) = helio_ui::arrow_step(e, at, order.len(), false) else {
+                return;
+            };
+            cx.stop_propagation();
+            helio_ui::keyboard_moved();
+            window.focus(&order[to].1, cx);
+            if this.setup.use_for != Some(order[to].0) {
+                this.choose_use(order[to].0, cx);
+            }
+        });
         let choices: Vec<AnyElement> = answers
             .into_iter()
-            .map(|(u, glyph, label, detail)| {
-                choice_row(
-                    SharedString::from(format!("setup-use-{}", u.name())),
+            .zip(focus)
+            .map(|((u, glyph, label, detail), (handle, ring))| {
+                helio_ui::pressable(
+                    choice_row(
+                        SharedString::from(format!("setup-use-{}", u.name())),
+                        t,
+                        glyph,
+                        label,
+                        detail,
+                        u == chosen,
+                    ),
+                    &handle.tab_stop(u == chosen),
+                    ring,
                     t,
-                    glyph,
-                    label,
-                    detail,
-                    u == chosen,
+                    Radius::ROW,
+                    -2.0,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_use(u, cx)))
                 .into_any_element()
@@ -455,7 +497,7 @@ impl HelioApp {
                 None,
                 t,
             ))
-            .child(rows(choices, t))
+            .child(rows(choices, t).on_key_down(arrows))
             .into_any_element()
     }
 
@@ -638,7 +680,7 @@ impl HelioApp {
                     label: String,
                     detail: String,
                     cx: &mut Context<Self>| {
-            div()
+            let row = div()
                 .id(id)
                 .min_h(px(44.0))
                 .px(px(12.0))
@@ -658,8 +700,8 @@ impl HelioApp {
                     16.0,
                     if ready { t.fresh } else { t.tertiary },
                 )))
-                .child(helio_ui::label_stack(label, Some(detail.into()), t))
-                .into_any_element()
+                .child(helio_ui::label_stack(label, Some(detail.into()), t));
+            helio_ui::reachable(id, row, t, Radius::ROW, -2.0).into_any_element()
         };
         let device = crate::app::device_word();
         let mut list = vec![item(

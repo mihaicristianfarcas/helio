@@ -13,6 +13,9 @@ use super::{HelioApp, Page};
 /// at 120 Hz, for half a second.
 const DEMO_SCROLL_STEPS: u32 = 60;
 const DEMO_SCROLL_EVERY: Duration = Duration::from_millis(8);
+/// How long after a `key=` the next step comes: the page it changed has
+/// drawn by then (a frame at 60 Hz is 17 ms).
+const DEMO_KEY_SETTLE: Duration = Duration::from_millis(150);
 
 /// HELIO_UI_DEMO drives the UI for automated checks and screenshots, a
 /// comma-separated list: `pair=HOST[:PORT]` opens the pairing sheet, `add`
@@ -38,8 +41,9 @@ const DEMO_SCROLL_EVERY: Duration = Duration::from_millis(8);
 /// sheet, `menus`
 /// writes the menu bar to the log, `scroll=DY` scrolls the page as a
 /// touchpad does (`DEMO_SCROLL_STEPS` steps of DY points, down when
-/// positive), `snapshot=PATH` saves the window as a PNG, `quit` quits after
-/// it.
+/// positive), `key=KEYS` presses keys as GPUI writes them (`tab`,
+/// `shift-tab`, `down`, `cmd-2`, `enter`), `snapshot=PATH` saves the window as
+/// a PNG, `quit` quits after it.
 #[derive(Default)]
 pub(super) struct Demo {
     actions: Vec<String>,
@@ -144,6 +148,29 @@ impl HelioApp {
                     }
                 }
             }
+        })
+        .detach();
+    }
+
+    /// `key=KEYS`: the keys pressed and let go, as the system sends them:
+    /// through the key bindings to what has the keyboard (Return and Space
+    /// click what has it as they are let go).
+    fn demo_key(&mut self, keys: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(keystroke) = gpui::Keystroke::parse(keys) else {
+            tracing::warn!(keys, "demo: no such keys");
+            return;
+        };
+        self.demo.at = Some(Instant::now() + DEMO_KEY_SETTLE);
+        // Dispatched outside any update of the app's view, which handles it.
+        cx.spawn_in(window, async move |_, cx| {
+            cx.update(|window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                    cx,
+                );
+            })
+            .ok();
         })
         .detach();
     }
@@ -268,6 +295,13 @@ impl HelioApp {
                 .and_then(|v| v.parse::<f32>().ok())
             {
                 self.demo_scroll(dy, window, cx);
+                self.demo.actions.extend(queue);
+                break;
+            }
+            // key=KEYS: pressed; the next steps once the window has drawn
+            // what they did.
+            if let Some(keys) = action.strip_prefix("key=") {
+                self.demo_key(keys, window, cx);
                 self.demo.actions.extend(queue);
                 break;
             }

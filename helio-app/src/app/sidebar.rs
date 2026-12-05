@@ -159,7 +159,7 @@ impl HelioApp {
     }
 
     /// A sidebar row's focus handle (one stop for Tab: the page shown's).
-    fn nav_focus(&mut self, page: Page, cx: &mut Context<Self>) -> (FocusHandle, bool) {
+    pub(super) fn nav_focus(&mut self, page: Page, cx: &mut Context<Self>) -> (FocusHandle, bool) {
         let handle = self
             .nav_focus
             .entry(nav_index(page))
@@ -193,6 +193,7 @@ impl HelioApp {
             None
         };
         let sessions = self.session_rows(t, cx);
+        let notice_focus = self.focusable("update-notice", cx);
         let arrows = cx.listener(move |this, e: &KeyDownEvent, window, cx| {
             let at = handles.iter().position(|(_, h)| h.is_focused(window));
             let Some(to) = helio_ui::arrow_step(e, at, handles.len(), false) else {
@@ -294,7 +295,9 @@ impl HelioApp {
             .children(
                 helio_ui::updates::notice(&super::UPDATE_APP, &self.update_status, t).map(
                     |notice| {
-                        notice.on_click(cx.listener(|this, _, _, cx| this.show_updates(false, cx)))
+                        let (focus, ring) = notice_focus;
+                        helio_ui::pressable(notice, &focus, ring, t, Radius::ROW, 0.0)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_updates(false, cx)))
                     },
                 ),
             )
@@ -338,15 +341,21 @@ impl HelioApp {
                 .into_any_element(),
         );
         let glide = self.nav_glide.clone();
+        // A row as the pages' are: the arrows reach it as the rest
+        // (`HelioApp::sidebar`), and Tab when its page is shown.
         let row = |id: ElementId,
                    on: bool,
                    index: usize,
+                   focus: (FocusHandle, bool),
                    glyph: IconName,
                    title: String,
                    sub: String,
                    badge: AnyElement| {
+            let (handle, ring) = focus;
             div()
                 .id(id)
+                .track_focus(&handle.tab_stop(on))
+                .when(ring, |d| d.child(helio_ui::focus_ring(t, Radius::ROW, 0.0)))
                 .min_h(px(40.0))
                 .px(px(8.0))
                 .py(px(4.0))
@@ -429,11 +438,13 @@ impl HelioApp {
             } else {
                 format!("{host}, {label}")
             };
+            let focus = self.nav_focus(Page::Chat(id), cx);
             out.push(
                 row(
                     ElementId::Name(format!("side-chat-{id}").into()),
                     page == Page::Chat(id),
                     nav_index(Page::Chat(id)),
+                    focus,
                     IconName::Agent,
                     title,
                     sub,
@@ -452,11 +463,13 @@ impl HelioApp {
                     format!("{} min", secs / 60)
                 }
             );
+            let focus = self.nav_focus(Page::Desktop(id), cx);
             out.push(
                 row(
                     ElementId::Name(format!("side-desk-{id}").into()),
                     page == Page::Desktop(id),
                     nav_index(Page::Desktop(id)),
+                    focus,
                     IconName::Display,
                     host,
                     sub,
