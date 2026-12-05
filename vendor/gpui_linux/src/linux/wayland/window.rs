@@ -4,6 +4,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 
 use calloop::ping::Ping;
@@ -127,6 +128,7 @@ pub struct WaylandWindowState {
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
+    fling: Option<Fling>,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
@@ -617,6 +619,7 @@ impl WaylandWindowState {
             window_bounds: options.bounds,
             in_progress_configure: None,
             resize_throttle: false,
+            fling: None,
             client,
             appearance,
             handle,
@@ -916,10 +919,41 @@ impl WaylandWindowStatePtr {
         state.children.values().any(|&blocking| blocking)
     }
 
+    /// Scrolls on at `velocity` (pixels a second), slowing, as the fingers
+    /// left the touchpad (Helio).
+    pub fn fling(&self, velocity: Point<f32>, position: Point<Pixels>, modifiers: Modifiers) {
+        self.state.borrow_mut().fling = Some(Fling {
+            velocity,
+            position,
+            modifiers,
+            last: Instant::now(),
+        });
+        // Its steps come with frames: one is due even if the fingers' last
+        // scroll changed nothing.
+        self.schedule_frame();
+    }
+
+    /// Stops a fling: the fingers scroll again, a wheel turns or a button is
+    /// pressed (Helio).
+    pub fn stop_fling(&self) {
+        self.state.borrow_mut().fling = None;
+    }
+
     pub fn frame(&self) {
         self.frame_loop.set(FrameLoop::Ticking);
         let mut state = self.state.borrow_mut();
         state.resize_throttle = false;
+        let fling = state.fling.as_mut().map(|fling| fling.step(Instant::now()));
+        if matches!(fling, Some((_, true))) {
+            state.fling = None;
+        }
+        drop(state);
+        // A fling's step, drawn with this frame; a step that moves nothing
+        // draws nothing, the frames stop, and so does the fling.
+        if let Some((Some(scrolled), _)) = fling {
+            self.handle_input(PlatformInput::ScrollWheel(scrolled));
+        }
+        let state = self.state.borrow();
         // GPUI may throttle this tick without calling draw, so leave the request
         // latched until a draw actually reaches the renderer.
         let force_render = state.redraw_requested;
@@ -2293,4 +2327,43 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+/// Scrolling on after the fingers leave the touchpad, slowing as GTK's does
+/// (Helio): on Wayland each app does its own. It moves a step each frame, as
+/// the compositor asks for one.
+struct Fling {
+    velocity: Point<f32>,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+    last: Instant,
+}
+
+impl Fling {
+    /// How fast it slows (the velocity falls by e^-4 a second, GTK's), and the
+    /// speed it stops at (pixels a second).
+    const FRICTION: f32 = 4.0;
+    const STOP: f32 = 10.0;
+
+    /// What it scrolls this frame, if anything, and whether it's over.
+    fn step(&mut self, now: Instant) -> (Option<gpui::ScrollWheelEvent>, bool) {
+        let elapsed = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        // Frames stop coming while the window doesn't show: so does the fling.
+        if elapsed > 0.1 {
+            return (None, true);
+        }
+        let slowed = (-Self::FRICTION * elapsed).exp();
+        let moved = (1.0 - slowed) / Self::FRICTION;
+        let delta = gpui::point(px(self.velocity.x * moved), px(self.velocity.y * moved));
+        self.velocity = gpui::point(self.velocity.x * slowed, self.velocity.y * slowed);
+        let scrolled = gpui::ScrollWheelEvent {
+            position: self.position,
+            delta: gpui::ScrollDelta::Pixels(delta),
+            modifiers: self.modifiers,
+            touch_phase: gpui::TouchPhase::Moved,
+        };
+        let over = self.velocity.x.hypot(self.velocity.y) < Self::STOP;
+        (Some(scrolled), over)
+    }
 }
