@@ -313,6 +313,8 @@ updates, as a release does), `installing` and `install-failed` (an
 installation under way, or one that did not take), `install` (installs the
 latest release, for real, as **Install and Restart** does), `updates` (its
 sheet), `menus` (the menu bar and the host's icon's menu, to the log),
+`scroll=DY` (the page under the window's middle scrolled as a touchpad
+scrolls it: 60 events 8 ms apart, DY points each, down when positive),
 `snapshot=PATH`, `close` (the window closes as its button closes it; with
 hosting on, the app stays behind its icon), `quit`,
 `command=on|off|elsewhere|taken|unavailable|busy` (General's Command line
@@ -337,6 +339,17 @@ paired device called NAME). `HELIO_HOST_DATA_DIR` points the app at a test host'
 data folder; `HELIO_HOST_APP_URL`, `HELIO_HOST_APP_CERT` and `HELIO_HOST_APP_TOKEN` at another
 host altogether; `HELIO_HOST_PROGRAM` at the `helio-host` the switch runs.
 `HELIO_UI_DEMO_SCREEN=PATH` gives the sample sessions a screenshot to show.
+
+Built with the `frame-times` feature, each `scroll=` writes to the log how
+long GPUI took to draw the frames meanwhile (`demo: drawing while
+scrolling`, with the median, 95th percentile and longest), to compare a
+change with before; at 120 Hz a frame has 8.3 ms:
+
+```sh
+cargo build --release -p helio-app --features frame-times
+HELIO_UI_DEMO=alone,hosting=on,host-sample,host=logs,wait=2,scroll=8,scroll=-8,quit target/release/helio-app
+```
+
 `tools/capture-docs-images` makes the documentation's screenshots this way,
 in the dark appearance over macOS Tahoe's wallpaper, as the website's are.
 The README's first picture, `docs/images/helio.jpg`, is the website's link
