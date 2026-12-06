@@ -13,6 +13,7 @@
 pub mod api;
 mod demo;
 mod devices;
+mod grants;
 pub mod link;
 mod logs;
 mod overview;
@@ -217,16 +218,11 @@ impl HostPages {
     /// System Settings, say). Screen Recording missing, the host is asked
     /// to look whether it was allowed meanwhile, which only a process it
     /// starts can tell it (`helio-host/src/mac/permissions.rs`): allowed,
-    /// it restarts.
+    /// it restarts. The host looks by itself when macOS says a permission
+    /// changed; this is for when it could not follow that.
     pub fn refresh(&self) {
         self.send(Cmd::Refresh);
-        let screen = self
-            .snap
-            .status
-            .as_ref()
-            .and_then(|s| s.grants)
-            .map(|g| g.screen);
-        if screen == Some(false) {
+        if self.snap.shown_grants().map(|g| g.screen) == Some(false) {
             self.send(Cmd::CheckGrants);
         }
     }

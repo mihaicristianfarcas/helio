@@ -173,28 +173,31 @@ impl Api {
                 r.send_json(body.cloned().unwrap_or(Value::Object(Default::default())))
             }
         };
-        match result {
-            Ok(mut response) => {
-                let status = response.status().as_u16();
-                let text = response.body_mut().read_to_string().unwrap_or_default();
-                if status == 401 {
-                    return Err(Failure::NotAllowed);
-                }
-                Ok((status, text))
-            }
-            Err(ureq::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                Err(Failure::NotRunning)
-            }
-            Err(ureq::Error::ConnectionFailed) | Err(ureq::Error::HostNotFound) => {
-                Err(Failure::NotRunning)
-            }
-            Err(e) => Err(Failure::Other(e.to_string())),
+        answer(result)
+    }
+
+    /// What macOS lets the host do once it is not `shown`
+    /// (`/api/grants/next`): the host answers when macOS changes it, hours
+    /// away perhaps, so this has no time limit. Returns when the host
+    /// answers, or fails when it goes.
+    pub fn next_grants(&self, shown: Option<Grants>) -> Result<Grants, Failure> {
+        let query = shown.map_or(String::new(), |g| {
+            format!("?screen={}&accessibility={}", g.screen, g.accessibility)
+        });
+        let mut r = self
+            .http
+            .get(format!("{}/api/grants/next{query}", self.base))
+            .config()
+            .timeout_global(None)
+            .build();
+        if let Some(t) = &self.token {
+            r = r.header("Authorization", format!("Bearer {t}"));
         }
+        let (status, text) = answer(r.call())?;
+        if !(200..300).contains(&status) {
+            return Err(Failure::Other(format!("HTTP {status}")));
+        }
+        serde_json::from_str(&text).map_err(|e| Failure::Other(e.to_string()))
     }
 
     fn json(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, Failure> {
@@ -238,6 +241,35 @@ impl Api {
     }
 }
 
+/// A response as `Api` takes it: the status and the body, or why there is
+/// none.
+fn answer(
+    result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, String), Failure> {
+    match result {
+        Ok(mut response) => {
+            let status = response.status().as_u16();
+            let text = response.body_mut().read_to_string().unwrap_or_default();
+            if status == 401 {
+                return Err(Failure::NotAllowed);
+            }
+            Ok((status, text))
+        }
+        Err(ureq::Error::Io(e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Err(Failure::NotRunning)
+        }
+        Err(ureq::Error::ConnectionFailed) | Err(ureq::Error::HostNotFound) => {
+            Err(Failure::NotRunning)
+        }
+        Err(e) => Err(Failure::Other(e.to_string())),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // What the host reports
 
@@ -264,7 +296,9 @@ pub struct Status {
     pub public: Vec<String>,
     /// The router's port mapping ("" before the first try).
     pub port_mapping: String,
-    /// What macOS lets the host do (None elsewhere).
+    /// What macOS lets the host do, as its status says: shown only until
+    /// the host answers `/api/grants/next`, and from a host older than
+    /// this app, which has no such answer (`Snapshot::shown_grants`).
     pub grants: Option<Grants>,
     /// A restart the host has ahead: "after_session" (it waits for the
     /// session to end) or "now" (it is stopping to start again).
@@ -275,7 +309,8 @@ pub struct Status {
 }
 
 /// What macOS lets the host do: Screen Recording, to capture at all, and
-/// Accessibility, for a device's keyboard and mouse to act.
+/// Accessibility, for a device's keyboard and mouse to act. Heard as it
+/// changes (`grants`).
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Grants {

@@ -121,6 +121,7 @@ process runs:
 | `video-send` | Packetize with FEC and pace onto the tunnel (`helio-host/src/sender.rs`) |
 | `audio` | Capture → Opus → send, with parity |
 | `pairing`, `api`, `presence` | PIN pairing, the API on localhost, the internet path |
+| `grants` (macOS) | Waits for macOS to change a permission, asks what it allows the host now, and restarts the host for Screen Recording (`helio-host/src/mac/permissions.rs`) |
 
 **Helio.** The app and the CLI start the same stream (`helio_client::session`):
 
