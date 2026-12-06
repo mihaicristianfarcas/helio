@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -156,20 +156,59 @@ async fn status(State(web): State<Shared>, headers: HeaderMap) -> Response {
     .into_response()
 }
 
-/// What macOS lets this host do, for the app's Hosting page: Screen
-/// Recording (asked of the process: it changes when the host starts again)
-/// and Accessibility (live). Elsewhere there is nothing to grant: null.
+/// What macOS lets this host do: Screen Recording (as the process has it:
+/// it changes when the host starts again) and Accessibility (as macOS last
+/// answered), both as the host keeps them (`permissions`). Elsewhere there
+/// is nothing to grant: null.
 fn grants() -> serde_json::Value {
     #[cfg(target_os = "macos")]
     {
-        json!({
-            "screen": crate::permissions::screen_capture_allowed(),
-            "accessibility": helio_input::macos::trusted(),
-        })
+        json!(crate::permissions::grants())
     }
     #[cfg(not(target_os = "macos"))]
     {
         serde_json::Value::Null
+    }
+}
+
+/// What the caller of `/api/grants/next` shows; absent, it shows nothing yet.
+#[derive(Deserialize)]
+// Read only on a Mac: elsewhere there is nothing to grant.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Shown {
+    screen: Option<bool>,
+    accessibility: Option<bool>,
+}
+
+/// What macOS lets this host do, once it is not what the caller shows: at
+/// once if it is not already, else when macOS changes it (`permissions`
+/// follows its changes). Helio's window keeps one of these waiting while
+/// hosting is on, so its Hosting rows change as the switches in System
+/// Settings do, and nothing asks on a timer. Elsewhere: null, at once.
+async fn next_grants(
+    State(web): State<Shared>,
+    headers: HeaderMap,
+    Query(shown): Query<Shown>,
+) -> Response {
+    require_auth!(web, headers);
+    #[cfg(target_os = "macos")]
+    {
+        let mut grants = crate::permissions::subscribe();
+        loop {
+            let now = *grants.borrow_and_update();
+            if (Some(now.screen), Some(now.accessibility)) != (shown.screen, shown.accessibility) {
+                return Json(now).into_response();
+            }
+            // The sender is a static that lives as long as the process.
+            if grants.changed().await.is_err() {
+                return Json(now).into_response();
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = shown;
+        Json(serde_json::Value::Null).into_response()
     }
 }
 
@@ -487,10 +526,12 @@ async fn restart(State(web): State<Shared>, headers: HeaderMap) -> Response {
     Json(json!({"ok": true, "restart": when.word()})).into_response()
 }
 
-/// Whether macOS has allowed Screen Recording since this host asked, which
-/// the host cannot learn by asking again itself (`permissions`); allowed,
-/// the host restarts to have it. Helio's window asks when it comes back to
-/// the front (from System Settings). Elsewhere there is nothing to grant.
+/// Ask macOS again what it allows this host, which the host cannot learn by
+/// asking itself (`permissions`); Screen Recording allowed or turned off
+/// since it asked, the host restarts for it. Helio's window asks when it
+/// comes back to the front (from System Settings) with Screen Recording
+/// missing, in case the host could not follow macOS's changes itself.
+/// Elsewhere there is nothing to grant.
 async fn check_grants(State(web): State<Shared>, headers: HeaderMap) -> Response {
     require_auth!(web, headers);
     #[cfg(target_os = "macos")]
@@ -595,6 +636,7 @@ pub fn serve(host: Arc<Host>) {
         .route("/api/agent/{op}", post(agent_op))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/restart", post(restart))
+        .route("/api/grants/next", get(next_grants))
         .route("/api/grants/check", post(check_grants))
         .route("/api/session", delete(end_session))
         .route("/api/logs", get(logs))

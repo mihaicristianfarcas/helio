@@ -7,7 +7,8 @@
 //!   the helper the LaunchAgent runs), which asks for them with macOS's own
 //!   prompts as it starts. What macOS allows the host is what the host
 //!   reports (`api::Grants`); each not allowed has a button to its pane of
-//!   System Settings, and the row changes as soon as the host says so.
+//!   System Settings, and the row changes as the host says macOS changed it
+//!   (`host::grants`), with nothing asked on a timer.
 //! - Windows: NVIDIA's encoder, used when it is here (without it: software
 //!   H.264), and the drivers turning hosting on installs where they are
 //!   missing: SudoVDA's virtual display (without it: the main display
@@ -234,7 +235,7 @@ impl HelioApp {
             let grants = self
                 .host
                 .as_ref()
-                .and_then(|h| h.read(cx).snapshot().status.as_ref().and_then(|s| s.grants));
+                .and_then(|h| h.read(cx).snapshot().shown_grants());
             let row = |id: &'static str,
                        glyph: IconName,
                        name: &'static str,
@@ -268,7 +269,7 @@ impl HelioApp {
                     IconName::Display,
                     "Screen Recording",
                     "For your devices to see this Mac's screen. Once it is allowed, the host \
-                     restarts when you come back to Helio.",
+                     restarts to have it.",
                     grants.map(|g| g.screen),
                     SCREEN_PANE,
                 ),

@@ -5,6 +5,11 @@
 //! With no window open only the tray icon is looking, and it needs little:
 //! whether the host runs, who streams, who asks to pair. The host is then
 //! asked every three seconds, and not for the devices or the agent's log.
+//!
+//! What macOS lets the host do is not asked: the host says when it changes,
+//! to a listener of its own (`grants`), which hands it here. This thread
+//! tells the listener each time a host starts answering, which it learns
+//! from the status it reads anyway.
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +17,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use helio_proto::permission::Permissions;
 use serde_json::{json, Value};
 
-use crate::host::api::{Api, Client, Failure, HostState, LogEntry, Status};
+use crate::host::api::{Api, Client, Failure, Grants, HostState, LogEntry, Status};
 
 #[derive(Debug, Clone)]
 pub enum Cmd {
@@ -31,6 +36,8 @@ pub enum Cmd {
     /// Whether macOS has allowed Screen Recording since the host asked;
     /// allowed, the host restarts to have it.
     CheckGrants,
+    /// What macOS lets the host do, as the host said it changed (`grants`).
+    Grants(Grants),
     /// Whether the Logs page is open (logs are read only then).
     WantLogs(bool),
     /// Whether a window is open (see the module's words on the tray).
@@ -54,10 +61,22 @@ pub struct Snapshot {
     pub conn: Conn,
     pub state: HostState,
     pub status: Option<Status>,
+    /// What macOS lets the host do, as it last said it changed (a Mac's;
+    /// None elsewhere, and before it said).
+    pub grants: Option<Grants>,
     pub clients: Vec<Client>,
     pub log: Vec<LogEntry>,
     pub config: Option<Value>,
     pub logs: Option<String>,
+}
+
+impl Snapshot {
+    /// What macOS lets the host do, as last heard: what it said changed,
+    /// else what its status says (before it said, or a host older than this
+    /// app, which says nothing of changes).
+    pub fn shown_grants(&self) -> Option<Grants> {
+        self.grants.or_else(|| self.status.as_ref()?.grants)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -88,18 +107,22 @@ const UNWATCHED_EVERY: Duration = Duration::from_secs(3);
 pub fn spawn(wake: impl Fn() + Send + 'static) -> (Sender<Cmd>, Receiver<Msg>) {
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<Cmd>();
     let (msg_tx, msg_rx) = crossbeam_channel::unbounded::<Msg>();
+    let grants = super::grants::spawn(cmd_tx.clone());
     std::thread::Builder::new()
         .name("host-api".into())
-        .spawn(move || run(cmd_rx, msg_tx, wake))
+        .spawn(move || run(cmd_rx, msg_tx, grants, wake))
         .expect("spawning the worker");
     (cmd_tx, msg_rx)
 }
 
-fn run(cmds: Receiver<Cmd>, out: Sender<Msg>, wake: impl Fn()) {
+/// `grants`: where to tell the grants listener a host answers (a Mac's).
+fn run(cmds: Receiver<Cmd>, out: Sender<Msg>, grants: Option<Sender<()>>, wake: impl Fn()) {
     let mut api = Api::discover();
     let mut snap = Snapshot::default();
     let mut want_logs = false;
     let mut watched = false;
+    // The host the grants listener heard of last, by when it started.
+    let mut told: Option<u64> = None;
     let mut clients_at: Option<Instant> = None;
     let mut logs_at: Option<Instant> = None;
     loop {
@@ -123,6 +146,7 @@ fn run(cmds: Receiver<Cmd>, out: Sender<Msg>, wake: impl Fn()) {
                             clients_at = None;
                         }
                         Cmd::Refresh => clients_at = None,
+                        Cmd::Grants(g) => snap.grants = Some(g),
                         cmd => {
                             clients_at = None;
                             let done = execute(&mut api, &mut snap, cmd);
@@ -146,6 +170,18 @@ fn run(cmds: Receiver<Cmd>, out: Sender<Msg>, wake: impl Fn()) {
             &mut clients_at,
             &mut logs_at,
         );
+        if let Some(grants) = &grants {
+            let answering = snap
+                .status
+                .as_ref()
+                .filter(|_| snap.conn == Conn::Ready)
+                .map(|s| s.started_unix);
+            if super::grants::newly_answering(told, answering) {
+                // Full: the listener has one waiting already, which is enough.
+                let _ = grants.try_send(());
+            }
+            told = answering;
+        }
         if snap.conn != before {
             match &snap.conn {
                 Conn::Ready => tracing::info!(host = snap.state.name, "connected to the host"),
@@ -316,7 +352,9 @@ fn execute_inner(api: &mut Api, snap: &mut Snapshot, cmd: Cmd) -> Done {
                 restart: restarts(&v),
             })
             .unwrap_or_else(fail),
-        Cmd::WantLogs(_) | Cmd::Watched(_) | Cmd::Refresh => Done::Saved { restart: false },
+        Cmd::WantLogs(_) | Cmd::Watched(_) | Cmd::Refresh | Cmd::Grants(_) => {
+            Done::Saved { restart: false }
+        }
     }
 }
 
@@ -324,4 +362,30 @@ fn execute_inner(api: &mut Api, snap: &mut Snapshot, cmd: Cmd) -> Done {
 /// "after_session").
 fn restarts(answer: &Value) -> bool {
     answer.get("restart").and_then(Value::as_str).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_host_said_changed_wins_over_what_its_status_says() {
+        let said = Grants {
+            screen: true,
+            accessibility: true,
+        };
+        let status_says = Grants {
+            screen: true,
+            accessibility: false,
+        };
+        let mut s = Snapshot::default();
+        assert_eq!(s.shown_grants(), None);
+        s.status = Some(Status {
+            grants: Some(status_says),
+            ..Default::default()
+        });
+        assert_eq!(s.shown_grants(), Some(status_says));
+        s.grants = Some(said);
+        assert_eq!(s.shown_grants(), Some(said));
+    }
 }

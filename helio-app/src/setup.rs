@@ -473,8 +473,8 @@ impl HelioApp {
         let (subtitle, foot) = if cfg!(target_os = "macos") {
             (
                 "macOS asks for each of these once, for the host (Helio Host), when hosting starts.",
-                "Allowed later in System Settings → Privacy & Security, the host restarts to \
-                 have it when you come back to Helio, or when a device next connects.",
+                "Allowed later in System Settings → Privacy & Security, each shows here as you \
+                 allow it; the host restarts on its own to have Screen Recording.",
             )
         } else if cfg!(windows) {
             (

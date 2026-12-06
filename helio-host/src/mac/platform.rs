@@ -183,7 +183,9 @@ impl Platform {
                 None
             }
         };
-        let input_blocked = !helio_input::macos::trusted();
+        // What the host keeps, not `AXIsProcessTrusted`: that one keeps
+        // its first answer in this process (`permissions`).
+        let input_blocked = !crate::permissions::grants().accessibility;
         if input_blocked {
             tracing::warn!(
                 "input from the client will be dropped: macOS has not given this process the Accessibility \

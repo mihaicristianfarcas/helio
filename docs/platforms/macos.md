@@ -195,13 +195,25 @@ Accessibility applies to a running host as soon as it is allowed; Screen
 Recording does not. macOS answers a running process what it answered when
 the process first asked: a host started before Screen Recording was allowed
 still read "not allowed" minutes later, and one started after it read
-"allowed" (macOS 26.5, Developer ID build). So the host asks a process of
-its own started now (`helio-host grants`), which macOS judges as Helio Host,
-the app responsible for it, and restarts when that one is allowed. It asks
-when Helio's window comes back to the front (from System Settings) while
-the Hosting page shows Screen Recording missing, and when it refuses a
-session for want of it: that try fails, and the device's next one streams.
-System Settings' own **Quit & Reopen** restarts it too.
+"allowed" (macOS 26.5, Developer ID build). What the host would ask about
+Accessibility (`AXIsProcessTrusted`) stays too: macOS forgets that answer
+on a notification that only a process running a run loop on its main
+thread receives, and the host's main thread receives the stream instead
+(macOS 27.2, traced in a test program).
+
+So the host asks a process of its own started now (`helio-host grants`),
+which macOS judges as Helio Host, the app responsible for it: it keeps that
+one's answer on Accessibility, for the next session's input and for Helio,
+and restarts when that one's Screen Recording is not its own (allowed, or
+turned off, since the host started). It asks each time macOS
+changes a permission (tccd posts the notification
+`com.apple.tcc.access.changed`, which needs no run loop), so Helio's
+Hosting page follows the switches in System Settings as you turn them,
+and the host restarts for a change to Screen Recording at once, or when
+the session ends if one runs. It also asks when Helio's window comes back to the
+front while the Hosting page shows Screen Recording missing, and when it
+refuses a session for want of it. System Settings' own **Quit & Reopen**
+restarts it too.
 
 macOS ties these permissions to the app's signature. An ad hoc signature
 changes with every build, so each rebuild would lose them;

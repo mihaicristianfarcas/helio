@@ -35,7 +35,7 @@ action on a page. Light and dark follow the system
   Where a window was and how big, to open it there again (`placement`),
   and the line between two panels that drags one wider (`chrome::divider`).
 - **`helio-app`**: the app. `host/` is This computer: the host's pages, a
-  client of its API on localhost (`api.rs`, `worker.rs`, `link.rs`), the hosting
+  client of its API on localhost (`api.rs`, `worker.rs`, `grants.rs`, `link.rs`), the hosting
   switch (`switch.rs`) and the host's icon (`tray.rs`).
 
 ## The glass, on each system
@@ -160,9 +160,8 @@ along the top, the step, and Back, Skip and Continue at the bottom.
    allow, each said in a line before it is asked. On a Mac, Screen
    Recording and Accessibility for the host (Helio Host), which macOS asks for as
    the host starts, each with a button to its pane of System Settings and
-   marked Allowed as soon as the host says so (Screen Recording allowed
-   after the host started restarts it when the window comes back to the
-   front). On Windows, the administrator
+   marked Allowed as soon as the host says so (the host restarts to have
+   Screen Recording as soon as macOS allows it). On Windows, the administrator
    UAC asks for once, whether there are NVIDIA graphics (else it streams
    in software H.264), and SudoVDA (else the main display, scaled) and
    ViGEmBus (else no controllers), which turning hosting on installs.
@@ -203,6 +202,11 @@ quits there, and the host runs on.
 
 With the window open the host is asked every second; with only the icon
 looking, every three seconds, and not for its devices or the agent's log.
+What macOS allows a Mac host is never asked on a timer: the app keeps a
+request waiting that the host answers when macOS changes a permission
+(`host/grants.rs`, `/api/grants/next` below). Until its first answer, and
+from a host older than the app, which has no such request, the Hosting
+rows show what the status says.
 
 ### How This computer reaches the host
 
@@ -227,10 +231,14 @@ one another user turned on) shows **Another user's host**, and on Windows
 `/api/status` says, on a Mac, what macOS allows the host (`grants`: Screen
 Recording, Accessibility), and whether a restart is ahead (`restart`) and
 when the host started (`started_unix`): the settings pages say "restarting"
-until another host answers. `POST /api/grants/check` asks a Mac host to
-look whether Screen Recording was allowed since it started (the window
-does when it comes back to the front), and `POST /api/restart` restarts
-the host.
+until another host answers. `GET /api/grants/next?screen=…&accessibility=…`
+answers with the grants once they are not those: at once if they are not
+already, else when macOS changes one (without the query, at once). The
+window keeps one waiting while hosting is on, and asks again after each
+answer. `POST /api/grants/check` asks a Mac host to look again whether
+Screen Recording was allowed since it started (the window does when it
+comes back to the front with Screen Recording missing), and
+`POST /api/restart` restarts the host.
 
 ## Logs
 
@@ -296,7 +304,7 @@ turned, for real), `hosting-page` (This computer with hosting off).
 
 This computer's host: `host=overview|devices|logs` (its pages; its
 settings are on the settings pages, `settings=hosting|video|input|agents`), `host-sample` (a made-up session, request, devices and
-settings), `host-not-allowed`, `host-offline` (the real host made another
+settings; on a Mac, Screen Recording allowed and Accessibility not), `host-not-allowed`, `host-offline` (the real host made another
 user's, or not answering),
 `host-restart=now|after_session` (a restart the host has ahead, as its
 settings pages say it), `host-stopped` (its paired agents stopped, as the

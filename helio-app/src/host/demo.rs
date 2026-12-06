@@ -85,6 +85,13 @@ fn sample(s: &mut Snapshot) {
     s.conn = Conn::Ready;
     s.state.name = "gaming-pc".into();
     s.state.os = "windows".into();
+    // On a Mac, one granted and one not: both of the Hosting page's rows.
+    if cfg!(target_os = "macos") {
+        s.grants = Some(super::api::Grants {
+            screen: true,
+            accessibility: false,
+        });
+    }
     let status = s.status.get_or_insert_with(Status::default);
     status.name = "gaming-pc".into();
     if status.id.is_empty() {
@@ -96,13 +103,6 @@ fn sample(s: &mut Snapshot) {
     status.public = vec!["203.0.113.24:47800".into()];
     status.clients = 3;
     status.tunnels = 1;
-    // On a Mac, one granted and one not: both of the Hosting page's rows.
-    if cfg!(target_os = "macos") {
-        status.grants = Some(super::api::Grants {
-            screen: true,
-            accessibility: false,
-        });
-    }
     status.session = Some(Session {
         client: "macbook".into(),
         width: 3024,

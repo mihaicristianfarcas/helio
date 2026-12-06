@@ -307,8 +307,13 @@ fn run_host(
     // host is going.
     #[cfg(unix)]
     {
+        // What macOS allows, asked now and again at each change it makes.
         #[cfg(target_os = "macos")]
-        permissions::check();
+        {
+            permissions::check();
+            let h = host.clone();
+            permissions::follow(move |why| h.request_restart(why));
+        }
         let h = host.clone();
         if let Err(e) = ctrlc::set_handler(move || {
             tracing::info!("asked to stop");
