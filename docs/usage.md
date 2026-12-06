@@ -173,7 +173,9 @@ On a Mac the host asks for Screen Recording and Accessibility with macOS's
 own prompts as it first starts, as **Helio Host**: System Settings lists it,
 not Helio, under both. Helio's Hosting page says, for each, whether
 macOS allows it, with a button to its pane of System Settings, and changes
-as you turn the switch in System Settings. A host that runs cannot see a
+as you turn the switch in System Settings. macOS's prompts for these two
+have no **Allow** button: they open System Settings, where you turn on the
+switch beside **Helio Host**. A host that runs cannot see a
 change to Screen Recording made after it started, so it restarts for it as
 soon as you make it, or when the session ends if one runs.
 
