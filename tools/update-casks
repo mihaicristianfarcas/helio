@@ -94,7 +94,7 @@ $DOWNLOAD
   end
 
 $LIMIT
-  depends_on macos: :sonoma
+  depends_on macos: :tahoe
 
   app "Helio.app"
 

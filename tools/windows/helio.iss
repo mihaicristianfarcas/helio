@@ -81,7 +81,8 @@ DisableProgramGroupPage=yes
 AlwaysShowDirOnReadyPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+; Windows 11: Helio is tested on nothing older.
+MinVersion=10.0.22000
 ; A Helio that runs holds its files: the installer closes it (Restart
 ; Manager), and asks first unless it runs silently.
 CloseApplications=force

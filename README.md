@@ -76,9 +76,10 @@ switch, off until you turn it on) it lets them play this one, through
 | Windows | Helio.exe: works; less tested than macOS | Helio Host, a Windows service: the best-tested host (best with an NVIDIA GPU; without one, H.264 in software; turning hosting on installs SudoVDA for the virtual display, on x64 PCs) |
 | Linux | works under X11 and Wayland; tested in a container | works under X11 and Wayland; a virtual display on GNOME and KDE, elsewhere the screen as it is, scaled; no controllers |
 
-Helio needs macOS 14 or later, or 64-bit Windows 10 or 11. It has been
-tested on macOS 26 and 27 and Windows 11 25H2; the older versions are not
-verified yet. What is verified and what is not, and how:
+Helio supports macOS 26 or later, and needs 64-bit Windows 11. It has been
+tested on macOS 26 and 27 and on Windows 11 25H2 (and 24H2 in a virtual
+machine); Intel Macs are not verified yet. What is verified and what is
+not, and how:
 [docs/verification.md](docs/verification.md). Feature by feature against
 Moonlight + Sunshine: [docs/parity.md](docs/parity.md).
 
