@@ -13,10 +13,10 @@ everywhere it builds from this repository with Rust.
 | Helio | [Download](#on-macos), [Homebrew](#with-homebrew-macos) or [build](#helio-on-macos) | [Download](#on-windows) or [build](#helio-on-windows) | [Download](#on-linux) or [build](#helio-on-linux) |
 | To host | [Hosting on macOS](#hosting-on-macos) | [Hosting on Windows](#hosting-on-windows) | [Hosting on Linux](#hosting-on-linux) |
 
-Helio needs macOS 14 or later (Apple silicon or Intel), or 64-bit
-Windows 10 or 11; on Linux, see [Helio on Linux](#on-linux). It has been
-tested on macOS 26 and 27 on Apple silicon and on Windows 11 25H2. macOS 14 and
-15, Intel Macs and Windows 10 are not verified yet
+Helio supports macOS 26 or later (Apple silicon or Intel), and needs 64-bit
+Windows 11; on Linux, see [Helio on Linux](#on-linux). It has been tested on
+macOS 26 and 27 on Apple silicon and on Windows 11 25H2 (and 24H2 in a
+virtual machine). Intel Macs are not verified yet
 ([verification.md](verification.md#what-is-and-isnt-verified)).
 
 Then [pair them](#pairing).
