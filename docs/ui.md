@@ -161,7 +161,9 @@ along the top, the step, and Back, Skip and Continue at the bottom.
    Recording and Accessibility for the host (Helio Host), which macOS asks for as
    the host starts, each with a button to its pane of System Settings and
    marked Allowed as soon as the host says so (the host restarts to have
-   Screen Recording as soon as macOS allows it). On Windows, the administrator
+   Screen Recording as soon as macOS allows it). The first not allowed
+   says what to do there, turn on the switch beside Helio Host: macOS's
+   prompts for these two have no Allow button. On Windows, the administrator
    UAC asks for once, whether there are NVIDIA graphics (else it streams
    in software H.264), and SudoVDA (else the main display, scaled) and
    ViGEmBus (else no controllers), which turning hosting on installs.

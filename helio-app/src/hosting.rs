@@ -8,7 +8,10 @@
 //!   prompts as it starts. What macOS allows the host is what the host
 //!   reports (`api::Grants`); each not allowed has a button to its pane of
 //!   System Settings, and the row changes as the host says macOS changed it
-//!   (`host::grants`), with nothing asked on a timer.
+//!   (`host::grants`), with nothing asked on a timer. The first not allowed
+//!   says what to do there ([`SETTINGS_HINT`]): macOS's prompts for these
+//!   two offer no Allow button, only the way to System Settings, where its
+//!   own switch is the only way to allow them.
 //! - Windows: NVIDIA's encoder, used when it is here (without it: software
 //!   H.264), and the drivers turning hosting on installs where they are
 //!   missing: SudoVDA's virtual display (without it: the main display
@@ -33,6 +36,26 @@ const SCREEN_PANE: &str =
 #[cfg(target_os = "macos")]
 const ACCESSIBILITY_PANE: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+
+/// What to do in System Settings, under the first permission not allowed:
+/// macOS grants Screen Recording and Accessibility only with the switch in
+/// its pane, which lists the host by the helper's name.
+#[cfg(target_os = "macos")]
+const SETTINGS_HINT: &str = "In System Settings, turn on the switch beside Helio Host. macOS \
+                             allows this only there: its prompt has no Allow button.";
+
+/// Which of a Mac's permission rows (0: Screen Recording, 1:
+/// Accessibility) says what to do in System Settings: the first macOS does
+/// not allow while hosting is on, so the hint moves on to the next as each
+/// is allowed, in the order the host asks for them (`check` in
+/// `helio-host/src/mac/permissions.rs`). None before the host says.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn row_with_hint(enabled: bool, granted: [Option<bool>; 2]) -> Option<usize> {
+    if !enabled {
+        return None;
+    }
+    granted.iter().position(|g| *g == Some(false))
+}
 
 /// What a Windows host has to stream with.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -236,12 +259,15 @@ impl HelioApp {
                 .host
                 .as_ref()
                 .and_then(|h| h.read(cx).snapshot().shown_grants());
-            let row = |id: &'static str,
+            let granted = [grants.map(|g| g.screen), grants.map(|g| g.accessibility)];
+            let hint = row_with_hint(enabled, granted);
+            let row = |at: usize,
+                       id: &'static str,
                        glyph: IconName,
                        name: &'static str,
                        why: &'static str,
-                       granted: Option<bool>,
                        pane: &'static str| {
+                let granted = granted[at];
                 let control: AnyElement = match (enabled, granted) {
                     (false, _) => helio_ui::chip("Asked when hosting starts", t.tertiary, t)
                         .into_any_element(),
@@ -251,7 +277,7 @@ impl HelioApp {
                         .on_click(move |_, _, cx| cx.open_url(pane))
                         .into_any_element(),
                 };
-                div()
+                let row = div()
                     .min_h(px(Metrics::SETTINGS_ROW))
                     .px(px(12.0))
                     .py(px(8.0))
@@ -260,25 +286,38 @@ impl HelioApp {
                     .gap(px(12.0))
                     .child(helio_ui::tile(glyph, t))
                     .child(helio_ui::label_stack(name, Some(why.into()), t))
-                    .child(div().flex_none().child(control))
+                    .child(div().flex_none().child(control));
+                if hint != Some(at) {
+                    return row.into_any_element();
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .child(div().px(px(12.0)).pb(px(10.0)).child(notice(
+                        IconName::CursorClick,
+                        Ink::IDLE,
+                        SETTINGS_HINT,
+                        t,
+                    )))
                     .into_any_element()
             };
             vec![
                 row(
+                    0,
                     "grant-screen",
                     IconName::Display,
                     "Screen Recording",
                     "For your devices to see this Mac's screen. Once it is allowed, the host \
                      restarts to have it.",
-                    grants.map(|g| g.screen),
                     SCREEN_PANE,
                 ),
                 row(
+                    1,
                     "grant-accessibility",
                     IconName::Pointer,
                     "Accessibility",
                     "For their keyboard, mouse and controllers to act on this Mac.",
-                    grants.map(|g| g.accessibility),
                     ACCESSIBILITY_PANE,
                 ),
             ]
@@ -339,6 +378,18 @@ impl HelioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hint_sits_under_the_first_permission_not_allowed_and_moves_on() {
+        // Neither allowed yet: Screen Recording first, as the host asks.
+        assert_eq!(row_with_hint(true, [Some(false), Some(false)]), Some(0));
+        // Screen Recording allowed: on to Accessibility.
+        assert_eq!(row_with_hint(true, [Some(true), Some(false)]), Some(1));
+        assert_eq!(row_with_hint(true, [Some(true), Some(true)]), None);
+        // Nothing to do while hosting is off, or before the host says.
+        assert_eq!(row_with_hint(false, [Some(false), Some(false)]), None);
+        assert_eq!(row_with_hint(true, [None, None]), None);
+    }
 
     #[test]
     fn without_nvidia_the_check_says_it_streams_in_software_h264() {
