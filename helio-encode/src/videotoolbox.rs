@@ -245,8 +245,8 @@ struct Ltr {
     enabled: bool,
     /// Made, not yet known to have arrived: (frame index, token).
     unconfirmed: VecDeque<(u64, i64)>,
-    /// Arrived: frame indices, newest last.
-    confirmed: VecDeque<u64>,
+    /// Arrived: (frame index, token), newest last.
+    confirmed: VecDeque<(u64, i64)>,
     /// Tokens to report as arrived with the next frame.
     to_acknowledge: Vec<i64>,
     /// The next frame predicts from a confirmed reference only.
@@ -264,7 +264,7 @@ impl Ltr {
             }
             self.unconfirmed.pop_front();
             self.to_acknowledge.push(token);
-            self.confirmed.push_back(i);
+            self.confirmed.push_back((i, token));
             while self.confirmed.len() > 16 {
                 self.confirmed.pop_front();
             }
@@ -272,12 +272,32 @@ impl Ltr {
     }
 
     /// Frames from `first` on never arrived. True if the next frame can
-    /// refresh from a reference the receiver has.
+    /// refresh from a reference the receiver has; false if only a keyframe
+    /// will do.
     fn invalidate(&mut self, first: u64) -> bool {
         // Nothing from the loss on can be relied on.
         self.unconfirmed.retain(|&(i, _)| i < first);
-        self.confirmed.retain(|&i| i < first);
-        if self.confirmed.is_empty() {
+        // A reference from the loss on that was taken for arrived. Its token
+        // still waiting here is simply not handed over. One the encoder was
+        // already given cannot be taken back, and VideoToolbox picks which
+        // acknowledged reference a refresh predicts from: it picked such a
+        // one, which the receiver never had (its gate withholds everything
+        // after a loss), and a Linux client drew the picture grey where the
+        // screen did not change, until the session ended. That happens when
+        // a loss is reported later than the host's arrival wait (helio-host's
+        // `ARRIVED_AFTER`): after an outage, during which the receiver can
+        // report nothing, or over a path that slow. Only a keyframe is safe.
+        let mut given = false;
+        for &(_, token) in self.confirmed.iter().filter(|&&(i, _)| i >= first) {
+            match self.to_acknowledge.iter().position(|&t| t == token) {
+                Some(at) => {
+                    self.to_acknowledge.remove(at);
+                }
+                None => given = true,
+            }
+        }
+        self.confirmed.retain(|&(i, _)| i < first);
+        if given || self.confirmed.is_empty() {
             return false;
         }
         self.refresh = true;
@@ -695,6 +715,62 @@ impl Drop for VtEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Long-term references made at these (frame index, token) pairs, none
+    /// known to have arrived yet.
+    fn references(made: &[(u64, i64)]) -> Ltr {
+        let mut ltr = Ltr {
+            enabled: true,
+            ..Ltr::default()
+        };
+        ltr.unconfirmed.extend(made.iter().copied());
+        ltr
+    }
+
+    /// The next frame submitted hands the waiting tokens to the encoder.
+    fn submit(ltr: &mut Ltr) -> Vec<i64> {
+        std::mem::take(&mut ltr.to_acknowledge)
+    }
+
+    #[test]
+    fn a_loss_reported_in_time_refreshes_from_an_older_reference() {
+        let mut ltr = references(&[(10, 1), (20, 2)]);
+        ltr.acknowledge_through(10);
+        assert_eq!(submit(&mut ltr), [1]);
+        assert!(ltr.invalidate(15));
+        assert!(ltr.refresh);
+        assert!(ltr.unconfirmed.is_empty());
+    }
+
+    #[test]
+    fn a_reference_taken_for_arrived_and_not_yet_handed_over_is_kept_back() {
+        let mut ltr = references(&[(10, 1), (20, 2)]);
+        ltr.acknowledge_through(10);
+        submit(&mut ltr);
+        ltr.acknowledge_through(20);
+        assert!(ltr.invalidate(15));
+        assert_eq!(submit(&mut ltr), Vec::<i64>::new());
+        assert_eq!(ltr.confirmed, [(10, 1)]);
+    }
+
+    #[test]
+    fn a_lost_reference_the_encoder_was_given_takes_a_keyframe() {
+        // An outage: frame 20 was taken for arrived and handed over before
+        // the receiver could report losing everything from 15 on.
+        let mut ltr = references(&[(10, 1), (20, 2)]);
+        ltr.acknowledge_through(20);
+        assert_eq!(submit(&mut ltr), [1, 2]);
+        assert!(!ltr.invalidate(15));
+        assert!(!ltr.refresh);
+    }
+
+    #[test]
+    fn a_loss_before_every_arrived_reference_takes_a_keyframe() {
+        let mut ltr = references(&[(10, 1)]);
+        assert!(!ltr.invalidate(5));
+        ltr.acknowledge_through(10);
+        assert!(!ltr.invalidate(5));
+    }
 
     const VPS: [u8; 3] = [0x40, 0x01, 0xAA];
     const SPS: [u8; 3] = [0x42, 0x01, 0xBB];

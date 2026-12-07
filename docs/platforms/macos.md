@@ -307,8 +307,19 @@ seconds and prints each channel's level.
 - **Loss recovery** uses VideoToolbox's long-term references. The protocol
   has no per-frame acknowledgement, so Helio Host counts a frame as arrived once
   200 ms pass with no loss reported for it, and acknowledges it to the
-  encoder; after a loss the next frame refreshes from an acknowledged one. A
-  wrong guess costs a keyframe, as before.
+  encoder; after a loss the next frame refreshes from an acknowledged one.
+  A loss reported later than that (after an outage, during which the client
+  can report nothing) can cover a frame already acknowledged, and
+  VideoToolbox picks which acknowledged frame a refresh predicts from, so
+  the host sends a keyframe instead. Measured with a 3 s blackout
+  (`HELIO_TEST_BLACKOUT=8:3` on the client) from a macOS 26.6 virtual
+  machine streaming HEVC at 1280x800: a Linux client (an Ubuntu 24.04
+  virtual machine, decoding in software) and a Mac client (macOS 27.2.1)
+  each got the keyframe, decoded 56 frames in the next second, and showed
+  the whole picture. With 5% loss in bursts of 3, the Linux client's five
+  losses after the session's first second were each repaired by a refresh;
+  the two in that first second, before any frame counts as arrived, by a
+  keyframe.
 - **The pointer** is in the picture: ScreenCaptureKit draws it, in its
   real shape, and hides it when an app does.
 - **Scrolling**: a client's trackpad scrolls the Mac by the distance it
