@@ -141,8 +141,8 @@ Each platform's page has the detail, with its measurements:
 | Windows host | Windows 11 25H2 with an RTX 3070 Ti and SudoVDA: the same figures, long sessions under injected loss, controllers, Wake-on-LAN. Without NVENC or SudoVDA, in a Windows 11 24H2 Arm virtual machine: a still desktop, and keyboard, mouse and a controller from a Mac ([the release's checks](#the-releases-own-checks)). Installing and removing the drivers: on GitHub's x64 runner | AV1 encoding (that GPU has none); a real AMD or Intel GPU; motion at a full frame rate in software |
 | Windows client | Streaming the same PC, on Windows 11 25H2. A PC with no video decoder, in a virtual machine: the stream ends with the reason | Keyboard, mouse and controllers streaming another machine; on-glass timing on a real monitor |
 | Windows signing | The first signed build: its signatures and the engine's refusals on GitHub's x64 runner; installing over a host with hosting on, through SmartScreen and UAC, on Windows 11 25H2 ([Windows](platforms/windows.md#helio-the-client)). Helio's own update to the signed 0.10.0, with hosting on, in a virtual machine | An update from one signed version to the next; UAC's prompt during an update; a browser's own download warning; Smart App Control turned on |
-| Linux client | An Ubuntu 24.04 container: Linux to Linux, and a Windows host over a VPN | Real hardware: VA-API, controllers, a real compositor, keyboard and mouse through the window |
-| Linux host | The container, with X11 and the portal in a nested GNOME. GNOME's virtual display on headless mutter 46 and 50. KDE's on Plasma 6.6.4 in a virtual machine, with whole streams to a Linux client and a Mac | Real hardware: VA-API, NVENC. GNOME with real monitors; the wheel under Wayland; wlroots desktops; sharing the clipboard from a KDE host |
+| Linux client | An Ubuntu 24.04 container: Linux to Linux, and a Windows host over a VPN. Two Ubuntu 24.04 Arm virtual machines: [the release's checks](#the-releases-own-checks) | Real hardware: VA-API, controllers, a real compositor, keyboard and mouse through the window; a Mac host |
+| Linux host | The container, with X11 and the portal in a nested GNOME. Ubuntu 24.04 Arm virtual machines, streamed to a Linux client and to a Mac: [the release's checks](#the-releases-own-checks). GNOME's virtual display on headless mutter 46 and 50. KDE's on Plasma 6.6.4 in a virtual machine, with whole streams to a Linux client and a Mac | Real hardware: VA-API, NVENC. GNOME with real monitors; the wheel under Wayland; wlroots desktops; sharing the clipboard from a KDE host |
 
 Feature by feature, against Moonlight + Sunshine/Apollo:
 [parity.md](parity.md). What Helio does not do:
@@ -157,8 +157,9 @@ built with `tools/package-macos` (signed with the Developer ID, not
 notarized) and `tools/package-windows.ps1` (in the Windows virtual machine,
 not signed). Where a row says so, it also had the decoder fixes of
 [#108](https://github.com/mihaicristianfarcas/helio/pull/108). Streams
-ran with the statistics on and `--no-clipboard`, each with data folders of
-its own (`HELIO_DATA_DIR`).
+ran with the statistics on, each with data folders of its own
+(`HELIO_DATA_DIR`); those to the Mac with `--no-clipboard` and no sound,
+so as to leave its clipboard and speakers alone.
 
 **macOS 26.6 host** (tart; Helio 0.10.0 from Homebrew, then the release's
 build):
@@ -187,10 +188,27 @@ emulation; VirtIO graphics, so no NVENC, no SudoVDA and no video decoder):
 | Update | **Install and Restart** in a build labelled 0.9.99, to the signed 0.10.0, with hosting on and UAC set to elevate without asking | The installer ran in about 13 s; the new engine went to Program Files and `HelioHost` restarted on it; every signature valid; pairings kept |
 | No video decoder | `helio stream` from the virtual machine to its own host | With #108, the stream ends at once with "Cannot decode H.264: this PC's graphics have no video decoder Helio can use" |
 
-Not run for this release: Linux (its rows above are from earlier builds);
-the clipboard between two machines; sound (neither virtual machine has a
-sound device); HDR; NVENC or any real GPU; Intel Macs; the figures in
-[benchmarks.md](benchmarks.md), which are Helio 0.10.0's.
+**Ubuntu 24.04 Arm hosts and clients** (Lima; X11 on Xvfb, with a scene
+of moving boxes that logs the input it receives; debug builds of the same
+code; H.264 encoded and decoded in software by FFmpeg). Two virtual
+machines reach each other only through Lima's forwarded ports, so the
+stream between them went through the Mac's loopback:
+
+| Check | How | Result |
+|---|---|---|
+| Loopback | `tools/linux/loopback-test`, in one virtual machine | 59–61 fps, no loss, `host_ms` 4.9; the click, keys, "Hé!" and the wheel reached the scene; the host's 440 Hz tone, about 95 audio packets a second, played on the client |
+| Loss | The same, `HELIO_TEST_LOSS=5:3` for 15 s | 45–61 fps decoded; 18 frames lost, each recovered (16 recoveries) |
+| A blackout | The same, `HELIO_TEST_BLACKOUT=6:3` (both ends read it, so the stream went dark twice) | 59–61 fps within the second after each |
+| A Linux host to the Mac | 1280x720, H.264, scripted input from the Mac | 60 fps decoded, 0.3–0.5 ms round trip, `host_ms` about 6.2; the click, keys and "Hé!" reached the scene. The Mac's lid was closed, so it presented no frame |
+| Between two machines | A Linux host in one virtual machine, a Linux client in the other | 59–61 fps, 0.4–0.5 ms round trip; the tone, about 200 audio packets a second, played on the client's null sink |
+| The clipboard | Between the two, copied and read with `xclip` | What the client held as it connected, text copied on either side and an 8x8 PNG copied on the host arrived. A file copied on either side arrived with [#110](https://github.com/mihaicristianfarcas/helio/pull/110); without it, a file in a standard (`\r\n`) list was refused |
+
+Not run for this release: a Linux client against a Mac or Windows host
+(the virtual machines' networks keep them apart); Linux on real hardware
+(VA-API, a real compositor, Wayland's clipboard); the clipboard between
+two different systems; sound on macOS and Windows (neither virtual machine
+has a sound device); HDR; NVENC or any real GPU; Intel Macs; the figures
+in [benchmarks.md](benchmarks.md), which are Helio 0.10.0's.
 
 ## Not audited
 
