@@ -350,7 +350,12 @@ As Moonlight does it on Windows:
 - **Decode.** FFmpeg's decoders with the D3D11VA hwaccel, on the same
   Direct3D 11 device that presents, on a thread of their own. Each picture
   is copied out of the decoder's texture array into one of five textures of
-  Helio's at once, so the decoder's pool is never held by the screen.
+  Helio's at once, so the decoder's pool is never held by the screen. There
+  is no software decoder: on a PC whose graphics have no video decoder (a
+  virtual machine with a display-only adapter, say), Helio ends the stream
+  as it starts, with "Cannot decode H.264: this PC's graphics have no video
+  decoder Helio can use" and FFmpeg's error. Checked in a Windows 11 24H2
+  Arm virtual machine (VirtIO's display-only graphics).
 - **Present.** A flip-model swap chain with frame latency one: the newest
   frame, never a queue. Full screen is a borderless window over the monitor,
   which Windows flips straight to the display. Frame pacing draws one frame
