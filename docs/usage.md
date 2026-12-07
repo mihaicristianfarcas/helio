@@ -425,6 +425,12 @@ same.
 
 - **Helio finds no hosts (macOS).** Allow Helio on the local network: System
   Settings > Privacy & Security > Local Network.
+- **`helio stream` in a terminal shows no picture (macOS).** macOS asks
+  Local Network access of the app a command was started from: the
+  terminal. From a terminal it has not allowed, a stream to a host on the
+  local network connected but no picture arrived. Allow the terminal there
+  too, or start the command as Helio:
+  `open -a Helio --args cli stream HOST`.
 - **Windows asks about the firewall.** Allow Helio (and `helio.exe`) on private
   networks. The host's firewall rules are added when hosting is turned on.
 - **"The host did not answer."** Is hosting on there (Helio's **Settings →

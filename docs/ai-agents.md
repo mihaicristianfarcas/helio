@@ -530,21 +530,30 @@ described the screen. Its hook's decisions (a screenshot
 of the conversation opened; another file, a link, `..`, another
 conversation's screenshot and the other built-in tools refused) are
 unit-tested on macOS and Windows.
+A local model driving a Mac host: qwen3-vl:4b, served by Ollama 0.40.21
+on a Mac and reached as an OpenAI-compatible endpoint (`helio-agent run
+--provider custom`), against a macOS 26.6 virtual machine on that Mac took a
+screenshot, named TextEdit as the window in front and typed AGENT into it
+(read back from TextEdit). `Helio mcp install` against Claude Code, Codex,
+OpenCode and Antigravity CLI: Claude Code, Codex and Antigravity CLI list
+the entry, and Claude Code and Antigravity CLI connect to it. In fresh home
+folders on a Mac, Gemini CLI 0.72.0, Qwen Code 0.29.4 and Kilo Code 7.8.40
+connect to the entry it writes (each one's `mcp list`; Gemini CLI only in a folder it
+trusts, as it does with every server); GitHub Copilot CLI 1.0.121 and Amp
+list it as enabled, and check no further without an account.
 
 Not verified yet:
 
-- A model driving a Mac host (only a scripted session), and someone at a
-  Mac host during an agent's session (the idle reading itself is
-  unit-tested).
+- Someone at a Mac host during an agent's session (the idle reading
+  itself is unit-tested).
 - The real Anthropic and OpenAI APIs (checked against the mock only), and
   paid OpenRouter models.
-- Claude Desktop, Cursor, Gemini CLI, Qwen Code, Copilot CLI, Droid, Amp,
-  Kiro, Crush, Cline CLI and Kilo Code as MCP clients: their entries follow
-  each one's documented format (Qwen Code's, Crush's, Cline CLI's and Kilo
-  Code's, as their published source reads them), and `Helio mcp install`
-  was run only against Claude Code, Codex, OpenCode and Antigravity CLI
-  (Claude Code, Codex and Antigravity CLI list the entry, and Claude Code
-  and Antigravity CLI connect to it).
+- Claude Desktop, Cursor, Droid, Kiro, Crush and Cline CLI as MCP
+  clients: their entries follow each one's documented format (Crush's and
+  Cline CLI's as their published source reads them). `Helio mcp install`
+  wrote Crush's and Cline CLI's, which have no command that reads them
+  back, and was not run for the other four. Copilot CLI and Amp have not
+  connected to it (both list it; each needs an account to go further).
 - Sessions with Claude Code (`--session-id`, then `--resume`) and with an
   API key's model: built, not run.
 - Antigravity CLI on a Windows or Linux client: the runner and its hook's

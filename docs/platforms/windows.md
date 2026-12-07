@@ -276,7 +276,11 @@ emulation): a still desktop at 1024x768 and 30 fps took 8.8 ms from capture
 to encoded at the median (15.5 ms p95) and 30-35 ms from the host's capture
 to the Mac's screen, with no loss; `grab_encode` (in
 `helio-encode/examples`) converted and encoded the same desktop in 12 ms
-at the median, 69 ms p95. Motion at a full 30 fps was not measured.
+at the median, 69 ms p95. Streamed to a Mac at 1280x800, the same virtual
+machine sent 12-21 fps of a still desktop with no loss, and keyboard text,
+a click and a controller's buttons and sticks sent from the Mac arrived as
+sent (the text read back, the focus moved, the virtual pad's XInput state
+read in the virtual machine). Motion at a full 30 fps was not measured.
 
 ### Limits and known issues
 
@@ -446,6 +450,15 @@ Helio's own update (**Install and Restart**,
    tells the installer to leave the host to this, rather than ask
    Windows itself.
 
+Checked in a Windows 11 Pro 24H2 Arm64 virtual machine (UTM on an M4 Pro,
+the x64 build under emulation), with hosting on and UAC set to elevate an
+administrator without asking, so its prompt did not show: **Install and
+Restart** in a build of `main` labelled 0.9.99 (built in the virtual
+machine, unsigned) took the published 0.10.0. The installer ran in about
+13 s, the new engine went to Program Files and `HelioHost` restarted on
+it, every program's signature was valid, and the paired device was still
+paired.
+
 Building it needs an FFmpeg 8 shared build and LLVM (for the FFmpeg
 bindings): see [../install.md](../install.md#helio-on-windows).
 
@@ -453,7 +466,7 @@ Not verified yet: keyboard, mouse and controllers streaming another machine
 (tests so far streamed the same PC, which feeds input back into itself),
 on-glass timing on a real monitor, and how far a touchpad on this client
 scrolls a host. Of signing: Helio's own update from one signed version to the
-next, with hosting on and on a PC that does not host; whether SmartScreen
-stays out of that update, as its download carries no mark of the web; a
-browser's own warning about the download (Edge's, say); and Smart App Control
-turned on.
+next, on a real PC, with hosting on and on a PC that does not host; UAC's
+prompt during that update; whether SmartScreen stays out of it, as its
+download carries no mark of the web; a browser's own warning about the
+download (Edge's, say); and Smart App Control turned on.
