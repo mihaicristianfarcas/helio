@@ -24,7 +24,11 @@ use window::{Handler, Window};
 pub use window::{clipboard_text, toggle_fullscreen};
 
 enum Job {
-    Configure(helio_decode::Codec),
+    /// Start a decoder for this codec, and say whether one could be made.
+    Configure(
+        helio_decode::Codec,
+        crossbeam_channel::Sender<Result<(), String>>,
+    ),
     Frame(Vec<u8>, FrameTiming),
 }
 
@@ -51,15 +55,23 @@ impl WinVideo {
                     let mut decoder: Option<D3d11Decoder> = None;
                     for job in rx {
                         match job {
-                            Job::Configure(codec) => {
+                            Job::Configure(codec, reply) => {
                                 decoder = None;
-                                match D3d11Decoder::new(codec, &gpu.device, gpu.lock.clone()) {
-                                    Ok(d) => decoder = Some(d),
+                                let made = D3d11Decoder::new(codec, &gpu.device, gpu.lock.clone());
+                                let answer = match made {
+                                    Ok(d) => {
+                                        decoder = Some(d);
+                                        Ok(())
+                                    }
                                     Err(e) => {
                                         tracing::error!(error = %e, "no decoder");
-                                        failed.store(true, std::sync::atomic::Ordering::Release);
+                                        Err(format!(
+                                            "this PC's graphics have no video decoder \
+                                             Helio can use ({e})"
+                                        ))
                                     }
-                                }
+                                };
+                                let _ = reply.send(answer);
                             }
                             Job::Frame(bitstream, timing) => {
                                 let Some(d) = decoder.as_mut() else { continue };
@@ -100,12 +112,27 @@ impl VideoOut for WinVideo {
         };
         self.failed
             .store(false, std::sync::atomic::Ordering::Release);
+        let (reply, answer) = crossbeam_channel::bounded(1);
         self.jobs
             .as_ref()
-            .map(|j| j.send(Job::Configure(codec)))
+            .map(|j| j.send(Job::Configure(codec, reply)))
             .transpose()
             .map_err(|_| "the decoder is gone".to_string())?;
-        Ok(())
+        // Wait for the decoder thread's answer, so a PC that cannot decode
+        // ends the stream with the reason, as macOS and Linux do, rather than
+        // showing nothing. Making a decoder takes milliseconds; the deadline
+        // only covers a thread held up behind a frame, whose own errors then
+        // ask for an IDR as before.
+        match answer.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(result) => result,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                tracing::warn!("the decoder thread did not answer in 5 s");
+                Ok(())
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                Err("the decoder is gone".to_string())
+            }
+        }
     }
 
     fn decode(&mut self, bitstream: &[u8], timing: FrameTiming) -> Result<(), String> {
