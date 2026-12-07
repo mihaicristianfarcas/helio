@@ -255,6 +255,36 @@ struct Ltr {
     refresh_index: Option<u64>,
 }
 
+impl Ltr {
+    /// Frames up to `index` arrived: their references may be predicted from.
+    fn acknowledge_through(&mut self, index: u64) {
+        while let Some(&(i, token)) = self.unconfirmed.front() {
+            if i > index {
+                break;
+            }
+            self.unconfirmed.pop_front();
+            self.to_acknowledge.push(token);
+            self.confirmed.push_back(i);
+            while self.confirmed.len() > 16 {
+                self.confirmed.pop_front();
+            }
+        }
+    }
+
+    /// Frames from `first` on never arrived. True if the next frame can
+    /// refresh from a reference the receiver has.
+    fn invalidate(&mut self, first: u64) -> bool {
+        // Nothing from the loss on can be relied on.
+        self.unconfirmed.retain(|&(i, _)| i < first);
+        self.confirmed.retain(|&i| i < first);
+        if self.confirmed.is_empty() {
+            return false;
+        }
+        self.refresh = true;
+        true
+    }
+}
+
 // SAFETY: the session is only used through &mut self; VideoToolbox sessions
 // are not thread-affine.
 unsafe impl Send for VtEncoder {}
@@ -627,34 +657,14 @@ impl VtEncoder {
     /// The receiver has every frame up to `index` (no loss reported for
     /// them in time): the long-term references among them may be used.
     pub fn acknowledge_through(&mut self, index: u64) {
-        while let Some(&(i, token)) = self.ltr.unconfirmed.front() {
-            if i > index {
-                break;
-            }
-            self.ltr.unconfirmed.pop_front();
-            self.ltr.to_acknowledge.push(token);
-            self.ltr.confirmed.push_back(i);
-            while self.ltr.confirmed.len() > 16 {
-                self.ltr.confirmed.pop_front();
-            }
-        }
+        self.ltr.acknowledge_through(index);
     }
 
     /// Frames `first..=last` never arrived. True if the next frame can
     /// predict from a reference the receiver has (a recovery frame); false
     /// if only a keyframe will do.
     pub fn invalidate(&mut self, first: u64, _last: u64) -> bool {
-        if !self.ltr.enabled {
-            return false;
-        }
-        // Nothing from the loss on can be relied on.
-        self.ltr.unconfirmed.retain(|&(i, _)| i < first);
-        self.ltr.confirmed.retain(|&i| i < first);
-        if self.ltr.confirmed.is_empty() {
-            return false;
-        }
-        self.ltr.refresh = true;
-        true
+        self.ltr.enabled && self.ltr.invalidate(first)
     }
 
     pub fn set_bitrate(&mut self, bitrate_bps: u32) -> Result<(), EncodeError> {
