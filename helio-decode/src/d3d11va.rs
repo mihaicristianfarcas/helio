@@ -99,7 +99,7 @@ unsafe extern "C" fn get_format(
 }
 
 fn err(call: &'static str, status: i32) -> DecodeError {
-    DecodeError::Os { call, status }
+    DecodeError::Ffmpeg { call, status }
 }
 
 /// AVERROR(EAGAIN) with the Microsoft C runtime's EAGAIN.

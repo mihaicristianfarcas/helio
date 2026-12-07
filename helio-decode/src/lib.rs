@@ -14,6 +14,8 @@ pub enum DecodeError {
     /// every search result are keyed by -- much more use than a wrapped
     /// message.
     Os { call: &'static str, status: i32 },
+    /// An FFmpeg call returned a negative `AVERROR` (Windows and Linux).
+    Ffmpeg { call: &'static str, status: i32 },
     /// The bitstream is not something a decoder can be started from.
     Bitstream(String),
 }
@@ -23,6 +25,9 @@ impl std::fmt::Display for DecodeError {
         match self {
             DecodeError::Os { call, status } => {
                 write!(f, "{call} failed with OSStatus {status}")
+            }
+            DecodeError::Ffmpeg { call, status } => {
+                write!(f, "{call} failed with FFmpeg error {status}")
             }
             DecodeError::Bitstream(m) => write!(f, "bad bitstream: {m}"),
         }

@@ -59,7 +59,7 @@ unsafe impl Send for FfmpegDecoder {}
 const EAGAIN: i32 = -11;
 
 fn err(call: &'static str, status: i32) -> DecodeError {
-    DecodeError::Os { call, status }
+    DecodeError::Ffmpeg { call, status }
 }
 
 unsafe extern "C" fn get_vaapi(
