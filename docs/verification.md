@@ -161,8 +161,9 @@ clipboard fix of [#110](https://github.com/mihaicristianfarcas/helio/pull/110)
 or the macOS host's keyframe after a dropout,
 [#111](https://github.com/mihaicristianfarcas/helio/pull/111). Streams
 ran with the statistics on, each with data folders of its own
-(`HELIO_DATA_DIR`); those to the Mac with `--no-clipboard` and no sound,
-so as to leave its clipboard and speakers alone.
+(`HELIO_DATA_DIR`); those to the Mac with no sound, so as to leave its
+speakers alone, and with `--no-clipboard` except in the Mac's clipboard
+checks at the end.
 
 **macOS 26.6 host** (tart; Helio 0.10.0 from Homebrew, then the release's
 build):
@@ -225,10 +226,23 @@ client, as above, with #110:
 | Input to Windows | "Hé from Linux!" and Enter, typed into a PowerShell prompt that saves its line | The file holds "Hé from Linux!", in UTF-8 |
 | The clipboard with Windows | `xclip` on the client; `Get-Clipboard` and `Set-Clipboard` run in the desktop session | All five arrived: what the client held as it connected, text copied on either side, a file copied on either side |
 
+**The Mac as a client, with the clipboard shared.** The release's build,
+made with `tools/package-macos` and signed with the Developer ID, streamed
+each host above at 1280x800 with no sound. On the Mac, copies were made and
+read with `pbcopy`, `pbpaste` and AppleScript; each was read on the other
+side 4–5 s after it was made. Seven copies to each host: what the Mac held
+as it connected, and text, a file and an 8x8 picture, each copied on either
+side:
+
+| Host | Copied and read there with | Result |
+|---|---|---|
+| The macOS host (the release's build with #111) | `pbcopy`, `pbpaste` and AppleScript | All seven arrived |
+| The Windows host (the release's build) | `Get-Clipboard`, `Set-Clipboard` and Windows Forms, run in the desktop session | All seven arrived, with UTM's clipboard agent (`vdservice`) stopped. With it running, UTM copies the Mac's clipboard into Windows by itself: of a file, it gave Windows only the file's icon, which took the place of the file Helio had delivered |
+| The Linux host (a debug build with #110 and #111) | `xclip`, on Xvfb | All seven arrived |
+
 Not run for this release: Linux on real hardware (VA-API, a real
-compositor, Wayland's clipboard); the clipboard and sound on the Mac as a
-client (left alone, as above); the clipboard between the Mac and Windows;
-a Windows client streaming another machine (its virtual machine has no
+compositor, Wayland's clipboard); sound on the Mac as a client (left
+alone, as above); a Windows client streaming another machine (its virtual machine has no
 video decoder); sound from a Windows host (its virtual machine has no
 sound device); HDR; NVENC or any real GPU; Intel Macs; the figures in
 [benchmarks.md](benchmarks.md), which are Helio 0.10.0's.
