@@ -1,11 +1,10 @@
 # macOS
 
-Helio and Helio Host support macOS 26 or later, on Apple silicon or Intel.
-They have been tested on macOS 26 and 27 on Apple silicon (an M4 Pro, where the
+Helio and Helio Host need macOS 26 or later, on Apple silicon or Intel: both
+apps' `Info.plist` asks for it, and their programs are built for it. They
+have been tested on macOS 26 and 27 on Apple silicon (an M4 Pro, where the
 measurements here were taken, and a macOS 26 virtual machine on it); Intel
-Macs are not verified yet. The apps' `Info.plist` still lets macOS 14 and 15
-open them, so that a copy there that updates itself from 0.10.0 (which
-needed macOS 14) still opens; nothing older than macOS 26 is tested.
+Macs are not verified yet.
 
 ## Helio, the client
 
