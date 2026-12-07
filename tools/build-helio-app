@@ -43,7 +43,7 @@ case $PROFILE in
     *) OUT="$REPO/target/$PROFILE" ;;
 esac
 
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=26.0
 # Xcode's Metal compiler, for a release when it is installed: the bundle then
 # carries GPUI's shaders compiled, not their source to compile at every
 # launch. A debug build keeps the default features, as the tests build them.

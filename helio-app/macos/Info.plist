@@ -22,7 +22,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Mihai-Cristian Farcaș. GPL-3.0 License.</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
