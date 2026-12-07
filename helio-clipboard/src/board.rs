@@ -226,13 +226,31 @@ fn formats() -> String {
 /// The files on the clipboard.
 #[cfg(not(windows))]
 fn file_list(cb: &mut arboard::Clipboard) -> Result<Vec<std::path::PathBuf>, String> {
-    cb.get().file_list().map_err(|e| {
+    let list = cb.get().file_list().map_err(|e| {
         format!("{e:?}")
             .split(" - ")
             .next()
             .unwrap_or_default()
             .to_string()
-    })
+    })?;
+    #[cfg(not(target_os = "macos"))]
+    let list = list.into_iter().map(without_line_end).collect();
+    Ok(list)
+}
+
+/// A path read from a `text/uri-list` with the line's carriage return taken
+/// off. The list's lines end in `\r\n` (RFC 2483), and `arboard` 3.6 splits
+/// it at `\n` only: each path kept the `\r`, named a file that is not there,
+/// and a copy of files on Linux was refused as unreadable. A name that really
+/// ends in a carriage return (`%0D` in the list) is the one this reads
+/// wrongly.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+fn without_line_end(path: std::path::PathBuf) -> std::path::PathBuf {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    match path.as_os_str().as_bytes().strip_suffix(b"\r") {
+        Some(rest) => std::ffi::OsString::from_vec(rest.to_vec()).into(),
+        None => path,
+    }
 }
 
 /// The files on the clipboard (`CF_HDROP`), read here rather than by
@@ -355,6 +373,20 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn a_uri_lists_carriage_return_is_not_part_of_the_path() {
+        use std::path::PathBuf;
+        assert_eq!(
+            super::without_line_end(PathBuf::from("/tmp/a b.txt\r")),
+            PathBuf::from("/tmp/a b.txt")
+        );
+        assert_eq!(
+            super::without_line_end(PathBuf::from("/tmp/a.txt")),
+            PathBuf::from("/tmp/a.txt")
+        );
+    }
+
     #[test]
     fn file_lists_are_read() {
         let mut b = vec![
