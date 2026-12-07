@@ -69,6 +69,48 @@ unsafe impl Send for SendLayer {}
 struct MacVideo {
     decoder: Option<VtDecoder>,
     render: Arc<RenderShared>,
+    failures: FailureReports,
+}
+
+/// How often failed decodes are reported (each report asks for an IDR): as
+/// the frame gate asks for IDRs, never faster than this.
+const FAILURE_REPORT_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Which of the decoder's failures to report: each new one, at most every
+/// `FAILURE_REPORT_EVERY`. VideoToolbox decodes asynchronously, so a frame it
+/// cannot decode (one that refers to a picture this decoder never had, after
+/// a recovery from a reference the host wrongly took to have arrived) only
+/// counts as a failure in its callback; reported as a failed decode, it makes
+/// the stream ask the host for an IDR rather than show nothing.
+#[derive(Default)]
+struct FailureReports {
+    /// The decoder's failures already seen.
+    seen: u64,
+    reported: Option<std::time::Instant>,
+}
+
+impl FailureReports {
+    /// A new decoder, whose count starts again from nothing.
+    fn new_decoder(&mut self) {
+        self.seen = 0;
+    }
+
+    /// `failed` is the decoder's count of failures so far: whether to report
+    /// one now.
+    fn take(&mut self, failed: u64, now: std::time::Instant) -> bool {
+        if failed <= self.seen {
+            return false;
+        }
+        self.seen = failed;
+        if self
+            .reported
+            .is_some_and(|t| now.duration_since(t) < FAILURE_REPORT_EVERY)
+        {
+            return false;
+        }
+        self.reported = Some(now);
+        true
+    }
 }
 
 impl VideoOut for MacVideo {
@@ -94,6 +136,7 @@ impl VideoOut for MacVideo {
         });
         self.render.set_hdr(hdr);
         self.decoder = Some(decoder);
+        self.failures.new_decoder();
         Ok(())
     }
 
@@ -108,7 +151,12 @@ impl VideoOut for MacVideo {
         self.render.expect(timing);
         // The frame id rides through VideoToolbox as the per-frame tag.
         d.decode(bitstream, timing.frame_id)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let (failed, _) = d.failed_and_dropped();
+        if self.failures.take(failed, std::time::Instant::now()) {
+            return Err("VideoToolbox could not decode a frame".into());
+        }
+        Ok(())
     }
 }
 
@@ -219,6 +267,7 @@ impl Session {
         let video = Box::new(MacVideo {
             decoder: None,
             render: render.clone(),
+            failures: FailureReports::default(),
         });
         let stream = Stream::start(identity, host, s, video, events, stats)?;
 
@@ -343,5 +392,45 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_new_failure_is_reported() {
+        let mut f = FailureReports::default();
+        assert!(f.take(1, Instant::now()));
+    }
+
+    #[test]
+    fn no_new_failure_reports_nothing() {
+        let mut f = FailureReports::default();
+        let t = Instant::now();
+        assert!(!f.take(0, t));
+        assert!(f.take(2, t));
+        assert!(!f.take(2, t + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn failures_within_200_ms_of_a_report_wait_for_the_next_new_one() {
+        let mut f = FailureReports::default();
+        let t = Instant::now();
+        assert!(f.take(1, t));
+        assert!(!f.take(2, t + Duration::from_millis(100)));
+        assert!(!f.take(2, t + Duration::from_millis(300)), "already seen");
+        assert!(f.take(3, t + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn a_new_decoder_counts_from_nothing() {
+        let mut f = FailureReports::default();
+        let t = Instant::now();
+        assert!(f.take(5, t));
+        f.new_decoder();
+        assert!(f.take(1, t + Duration::from_secs(1)));
     }
 }

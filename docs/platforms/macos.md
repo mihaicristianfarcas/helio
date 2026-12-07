@@ -21,7 +21,10 @@ verified yet.
   out, no buffering — and the pixel buffer is bound to Metal without a copy
   (`CVMetalTextureCache`). Without frame pacing the newest frame is drawn at
   once; with it, Moonlight's pacer draws one frame per display refresh on a
-  `CVDisplayLink` tick.
+  `CVDisplayLink` tick. VideoToolbox decodes asynchronously, so a frame it
+  cannot decode surfaces in its output callback, not in the call that
+  queued it: Helio reports it at the next frame, at most every 200 ms, and
+  the stream asks the host for an IDR.
 - **Recording the screen, or something over the stream.** Full screen with
   nothing over it, macOS takes the picture straight to the display, and one
   frame at a time waits for it, so the next frame drawn is the next shown.

@@ -89,7 +89,7 @@ unsafe extern "C-unwind" fn output_callback(
     output_ref_con: *mut c_void,
     source_frame_ref_con: *mut c_void,
     status: i32,
-    _info_flags: VTDecodeInfoFlags,
+    info_flags: VTDecodeInfoFlags,
     image_buffer: *mut CVImageBuffer,
     _pts: CMTime,
     _duration: CMTime,
@@ -98,14 +98,21 @@ unsafe extern "C-unwind" fn output_callback(
     // drained and invalidated before it is freed.
     let shared = unsafe { &*(output_ref_con as *const Shared) };
     let decoded_at_us = helio_proto::clock::now_us();
-    let Some(image) = NonNull::new(image_buffer) else {
-        shared.failed.fetch_add(1, Ordering::Relaxed);
-        return;
-    };
     if status != 0 {
         shared.failed.fetch_add(1, Ordering::Relaxed);
         return;
     }
+    let Some(image) = NonNull::new(image_buffer) else {
+        // No picture and no error: a frame VideoToolbox chose to drop is not
+        // one it failed to decode.
+        let counter = if info_flags.contains(VTDecodeInfoFlags::FrameDropped) {
+            &shared.dropped
+        } else {
+            &shared.failed
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        return;
+    };
     // SAFETY: valid for the callback; retained to outlive it.
     let pixel_buffer = unsafe { CFRetained::retain(image) };
     let width = CVPixelBufferGetWidth(&pixel_buffer) as u32;
