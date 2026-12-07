@@ -32,7 +32,7 @@ const panels: Panel[] = [
   {
     system: 'macos',
     name: 'macOS',
-    needs: 'macOS 14 or later; tested on macOS 26 and 27',
+    needs: 'macOS 26 or later; tested on macOS 26 and 27',
     file: FILES.macArm,
     detail: 'Apple silicon',
     steps: [
@@ -44,7 +44,7 @@ const panels: Panel[] = [
   {
     system: 'windows',
     name: 'Windows',
-    needs: 'Windows 10 or 11, 64-bit; tested on Windows 11',
+    needs: 'Windows 11, 64-bit',
     file: FILES.windows,
     steps: [
       'Open the installer. It installs Helio for you, with no administrator needed.',
@@ -58,7 +58,7 @@ const panels: Panel[] = [
   {
     system: 'linux',
     name: 'Linux',
-    needs: 'Ubuntu 24.04 or a distribution built on it, x86_64',
+    needs: 'Ubuntu 24.04 or a distribution built on it, x86_64; not yet tested on a Linux PC',
     file: FILES.linux,
     steps: [
       'Unpack it and run <code>./install.sh</code> in its folder: Helio goes in <code>~/.local/bin</code> and in your launcher.',
