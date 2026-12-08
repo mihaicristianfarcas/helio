@@ -303,6 +303,46 @@ Each stack's host running with no session, ten minutes each
 and 60 MB** (down from 0.41% in 0.10.0 after the event-driven wait
 changes); Apollo 0.00% and 59 MB; Sunshine 0.00% and 63 MB.
 
+## Linux host (real hardware)
+
+Helio-only measurements on the **same PC hardware** booted into Ubuntu 24.04.5
+LTS (`x86_64`, kernel `7.0.0-44-generic`, GNOME 46 / mutter 46 Wayland,
+NVIDIA open driver `620.73.04`, NVENC HEVC) streaming over the same 1 Gbit/s
+Ethernet switch to the same 14" MacBook Pro (M4 Pro, macOS 27.2.1; Wi-Fi off,
+Mac host paused), release builds of `ec1c8c7` on 2026-12-08
+(`runs/0.11.0-linux`). Because Ubuntu 24.04's mutter 46 creates 60 Hz virtual
+monitors (`RecordVirtual` without `modes`) and Vulkan `Fifo` on that virtual
+monitor does not block at 60 Hz, `bench-scene` ran capped at 60 fps
+(`--cap 60`, `BENCH_CAP=1`). Each row is the median of 3 runs (40 clicks and
+20 s of counter and noise per run; 0 skipped clicks, 0 freezes, 0 damaged
+frames):
+
+| Mode | Bitrate (wire on noise) | Click to frame (p95), still desktop | Click to frame (p95), game (`--fps 60`) | Counter / noise frames shown | Client CPU | Host CPU (1 core) | Host GPU / NVENC / power |
+|---|---|---|---|---|---|---|---|
+| 1920x1080@60 | 14 Mbit/s (16.2) | **19.97 ms** (26.16) | **50.40 ms** (65.33) | 79.0% / 80.6% | 12.1% | 34.6% | 8% / 6% / 98.0 W |
+| 2560x1440@60 | 30 Mbit/s (34.4) | **25.69 ms** (31.01) | **54.50 ms** (70.01) | 81.9% / 81.1% | 14.9% | 57.3% | 13% / 11% / 99.6 W |
+| 3024x1890@60 | 40 Mbit/s (45.0) | **28.44 ms** (36.89) | — | 80.7% / 78.7% | 16.2% | 84.6% | 18% / 16% / 101.2 W |
+
+- **Unrecorded** (20 s counter, 2 runs each, nothing recording the Mac screen):
+  1920x1080@60 presented **51.0 fps** (`host_ms` 2.4 ms, `decode_ms` 1.33–1.34 ms,
+  `end_to_end_ms` 11.1–11.2 ms, client CPU **7.8%**); 2560x1440@60 presented
+  **51.0–52.0 fps** (`host_ms` 4.1 ms, `decode_ms` 1.67–1.68 ms,
+  `end_to_end_ms` 13.2–13.3 ms, client CPU **8.0%**). Both recorded and
+  unrecorded runs show that mutter 46's PipeWire virtual monitor caps its
+  capture cadence at roughly 51–54 new frames/s even while `bench-scene`
+  presents at 60 fps and NVENC encodes in 2.4–4.1 ms.
+- **Starting a stream** (5 starts at 2560x1440@60, 5 s between starts):
+  median **0.62 s** (`0.61–0.62 s`), faster than SudoVDA on Windows 11 on the
+  same PC (0.88–1.07 s).
+- **Host at rest** (5 minutes idle): **0.29% of a core**, flat RSS during idle
+  (with `malloc_trim(0)` on session end in `0b2deea`, RSS also stayed flat at
+  171–217 MB across five consecutive 1440p and 3024x1890 sessions).
+- **Compared with Windows 11 on the same PC:** click latency at 1080p60 is
+  about 4 ms higher (19.97 ms vs 15.80 ms) and host CPU is much higher
+  (34.6% vs ~6% of one core at 1080p60, rising to 84.6% at 3024x1890) because
+  the Linux host converts PipeWire CPU frames to NV12 in parallel bands on the
+  CPU (`swscale`) rather than on the GPU through DXGI.
+
 ## Not measured
 
 - Picture quality (PSNR, SSIM, VMAF at equal wire): the tools are not
@@ -313,7 +353,8 @@ changes); Apollo 0.00% and 59 MB; Sunshine 0.00% and 63 MB.
   triggers host Caps Lock OSD popups under Moonlight). Measuring this
   cleanly needs an external hardware USB clicker (`tools/bench/pi/clicker.py`),
   which has not been run on Helio 0.11.0.
-- Other clients and hosts: Windows and Linux clients, a Linux host.
+- Other clients and hosts: Windows and Linux clients, a Mac host, and Linux
+  hosts on AMD or Intel GPUs or under KDE or X11.
 
 ## Helio's own parts
 
