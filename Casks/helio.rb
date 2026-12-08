@@ -3,9 +3,9 @@
 cask "helio" do
   arch arm: "arm64", intel: "x86_64"
 
-  version "0.10.0"
-  sha256 arm:   "b399e2e606570c36186fd96fdf71f09e56bcabef39479c1e7a21c41ad77bfccc",
-         intel: "fa506d74cb5d1dba238faa32d879ce090d3c9f0fb7c611ec33b2651d9b381255"
+  version "0.11.0"
+  sha256 arm:   "0c1b884ab6d7b8666490388163e3e71824d1862e4be20312b8cd25dde8754281",
+         intel: "547c2283395f191447adfa0577e8cced43a86dc4be295682589e3e9c55be1af3"
 
   url "https://github.com/mihaicristianfarcas/helio/releases/download/v#{version}/Helio-#{version}-macos-#{arch}.zip"
   name "Helio"
