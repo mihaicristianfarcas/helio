@@ -2,8 +2,10 @@
 
 Helio and Helio Host both run on Linux, under X11 and Wayland. Linux support is the
 youngest: it is developed and tested in a container (Ubuntu 24.04, Xvfb,
-Mesa's software renderer), and has not yet been tried on much real hardware
-(see "Not verified yet" below).
+Mesa's software renderer), and verified on real hardware on Ubuntu 24.04.5
+(GNOME 46 Wayland, Ryzen 7 5700X, NVIDIA RTX 3070 Ti; see
+[Measured (real hardware)](#measured-real-hardware) and
+[Not verified yet](#not-verified-yet) below).
 
 ## Helio, the client
 
@@ -230,6 +232,28 @@ and which turning hosting on and off (the switch, or `helio host enable` and
 helio-host`; no root).
 Data and logs are in `~/.config/helio-host`.
 
+## Measured (real hardware)
+
+Ubuntu 24.04.5 LTS (`x86_64`, kernel `7.0.0-44-generic`, GNOME 46 / mutter 46
+Wayland, Ryzen 7 5700X, NVIDIA GeForce RTX 3070 Ti with open driver `620.73.04`,
+real 2560x1440 144 Hz DisplayPort monitor) and a 14" MacBook Pro (M4 Pro,
+macOS 27.2.1), release builds of `ec1c8c7` on 2026-12-08 over 1 Gbit/s Ethernet
+(full Linux host benchmarks in
+[../benchmarks.md#linux-host-real-hardware](../benchmarks.md#linux-host-real-hardware)):
+
+| What | Result |
+|---|---|
+| GNOME virtual display with a real monitor, to the Mac | mutter 46 created `Meta-0` at 60 Hz with 200% HiDPI scale matching the Mac and disabled the physical 144 Hz DisplayPort monitor; after the session, `Meta-0` was removed and the DisplayPort monitor returned at 100% scale |
+| NVENC HEVC 2560x1440 and 3024x1890 (banded CPU conversion) + PipeWire stereo audio | 2560x1440: 57–58 fps, 4.1–5.0 ms capture to encoded (p50; p99 ~5.3 ms), 11.9–15.0 ms capture to screen, 0 loss, 200 audio packets/s. 3024x1890 (200% HiDPI): 55–56 fps, 6.4–7.5 ms capture to encoded (p50; p99 8.0–8.4 ms), 16.5–17.5 ms capture to screen, 0 loss. Under continuous 60 fps `bench-scene`, mutter 46's virtual monitor delivered 51–53 new frames/s even with 2.4–4.1 ms host capture-to-encode time |
+| NVENC H.264 and HEVC YUV 4:4:4 (1920x1080) | H.264: 54 fps, 3.2–3.5 ms host, 14.1–14.5 ms capture to screen, 0 loss; HEVC 4:4:4: 54–56 fps, 3.3–3.7 ms host, 13.0–13.6 ms capture to screen, 0 loss |
+| Input, loss, blackout and Wayland clipboard (Linux host ↔ Mac) | Click, typed text (characters on the host US layout; `é` dropped as documented), Enter, keys, wheel notches (`wheel -360`, `wheel 240`) and trackpad scroll (`scroll -240 120`) reached a native GTK 3 Wayland window. 5% burst loss (7 lost, 6 recoveries) and a 3 s blackout recovered within 1 s. All 7 clipboard copies (initial, text, file, 8x8 PNG both ways) arrived |
+| `logind` screen lock, window size and GNOME AppIndicator tray | `loginctl lock-session` / `unlock-session` logged `locked=true` and `locked=false`; Helio's GPUI window ran on Vulkan (RTX 3070 Ti), kept `window.toml` at `1240x780` across a GNOME-hosted session, and registered its `StatusNotifierItem` tray icon |
+| Linux client (Ubuntu Wayland, RTX 3070 Ti CUDA NVDEC + Vulkan) → real Mac host | Out of the box (`backend="cuda" hardware=true`, `0b2deea`): HEVC (1.22–1.30 ms decode), H.264 (1.85–1.96 ms) and HEVC 4:4:4 (1.18–1.24 ms) at 1920x1080@60, rendered on Vulkan in 0.2–0.3 ms (9.1–10.3 ms capture to screen, 0 loss) with 3 s blackout recovery and 1920x1045 snapshots. Also verified with PipeWire stereo audio, TextEdit input (`"Hé from Linux!\nab"`), all 7 bidirectional Wayland clipboard copies, and 5% burst loss (3 lost, 3 recoveries) |
+
+Across five consecutive 2560x1440 and 3024x1890 NVENC sessions with
+`malloc_trim(0)` on session end (`0b2deea`), `helio-host`'s RSS stayed flat
+(`188.3 → 171.4 → 172.3 → 173.8 → 216.5 → 183.2 MB`).
+
 ## Measured (in the container)
 
 | What | Result |
@@ -260,20 +284,13 @@ Data and logs are in `~/.config/helio-host`.
   session's end does not wait for it (`helio-clipboard`'s `STOP_WITHIN`);
   whether a copy gets through, on that machine or on real hardware, is
   untried.
-- A lock screen holding an agent: following logind's `LockedHint` is
-  type-checked in the container, which has no logind, and has not run on a
-  desktop.
-- GNOME's on a desktop with real monitors (the tests ran headless mutter,
-  whose own monitor is virtual too), and a client's density there (Linux
-  clients do not send one; the scale chosen is unit-tested).
-
-- Real hardware: VA-API decode and encode, NVENC, controllers, a real
-  window manager, compositor and cursor theme, keyboard and mouse through
-  the client's window (the container has none; scripted input goes around
-  the window).
+- Real hardware: Intel and AMD VA-API decode and encode, controllers, and
+  interactive keyboard and mouse through the client's window (real-hardware
+  client runs used `HELIO_TEST_INPUT`).
 - The portal's wheel: the nested test desktop gives X clients no wheel events
   at all, so the portal's scroll is sent but unseen. Mutter's own, on a virtual
-  monitor, reached browsers native to Wayland.
+  monitor, reached native Wayland windows on real hardware and browsers in
+  the container.
 - How far a client's trackpad scrolls KDE, and through the portal: the figure
   is [measured](../benchmarks.md#on-a-linux-host) in browsers on X11 and on
   GNOME's virtual monitor, with scripted input in a container. KDE and the
@@ -281,16 +298,8 @@ Data and logs are in `~/.config/helio-host`.
   from its source. No real trackpad has run against a Linux host.
 - A touchpad on a Linux client, under X11 or Wayland: no real one has
   scrolled a host.
-- wlroots desktops (Ubuntu 24.04's wlroots portal needs a GPU to share the
-  screen, and the container has none).
-- The frame rate a Wayland host reaches with the conversion in bands, on
-  real hardware. The one-core conversion was measured on a laptop (16.0 ms
-  on its Ryzen 3 5300U), and CI compares a banded picture with a one-pass
-  one byte for byte, but PipeWire on that laptop linked no stream when the
-  fix was ready (the WirePlumber case under [Under Wayland](#under-wayland)).
-- The window's size after a session a GNOME host held: the session could
-  not start there, for the same reason. On a Windows host the window kept
-  its size.
+- KDE Plasma and wlroots desktops on real hardware (Ubuntu 24.04's wlroots
+  portal needs a GPU to share the screen, and the container has none).
 - The tray icon on KDE's, XFCE's, Cinnamon's and MATE's panels: it ran on
   Ubuntu 24.04's GNOME 46 with the AppIndicator extension (the icon, its
   menu, Open Helio, Quit Helio, the window closed to the icon). A double

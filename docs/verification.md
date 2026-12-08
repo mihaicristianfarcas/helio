@@ -260,10 +260,24 @@ Gbit/s Ethernet:
 | Windows client ↔ Mac host: clipboard & permissions | All 7 clipboard copies (initial, text, file, 8x8 PNG both ways); `see-only` permissions on the Mac host | 7 of 7 clipboard copies arrived; `see-only` notified the client and blocked input |
 | Benchmarks | Full 0.11.0 suite ([benchmarks.md](benchmarks.md)) | Click to frame, unrecorded and recorded frames shown, load, demanding game, starts, bad links, host at rest and Criterion micro-benchmarks updated to `ec1c8c7` |
 
-Not run for this release: Linux on real hardware (VA-API, NVENC, a real
-compositor, Wayland's clipboard); controllers from a Windows client
-streaming another machine; Intel Macs; a 59.94 Hz display; signed-to-signed
-Windows updates with UAC's prompt.
+**Real hardware: Ubuntu 24.04.5 LTS (GNOME 46 / mutter 46 Wayland, Ryzen 7
+5700X, RTX 3070 Ti with open driver `620.73.04`) and macOS (M4 Pro, macOS
+27.2.1).** Both machines ran release builds of `main` at `ec1c8c7` on
+2026-12-08 over 1 Gbit/s Ethernet:
+
+| Check | How | Result |
+|---|---|---|
+| Linux host → Mac: GNOME virtual display & NVENC | 2560x1440@60, 3024x1890@60 (200% HiDPI), H.264 and HEVC 4:4:4 over PipeWire stereo audio | mutter 46 created a 60 Hz virtual monitor (`Meta-0`) at 200% scale, disabled the real 144 Hz DisplayPort monitor during the stream and restored it at 100% scale afterward. 2560x1440: 57–58 fps, 4.1–5.0 ms capture to encoded (p50), 0 loss, 200 audio pkts/s; 3024x1890: 55–56 fps, 6.4–7.5 ms p50, 0 loss; H.264 and HEVC 4:4:4: 54–56 fps, 0 loss |
+| Linux host → Mac: input, loss, blackout & clipboard | `HELIO_TEST_INPUT` (click, text, keys, `wheel -360`/`240`, `scroll -240 120`) into native GTK 3 Wayland windows; `HELIO_TEST_LOSS=5:3`; `HELIO_TEST_BLACKOUT=7:3`; all 7 clipboard copies with `wl-copy`/`wl-paste` | Click, US-layout text, keys, wheel notches and trackpad scroll arrived; loss (7 lost, 6 recoveries) and 3 s blackout recovered within 1 s; all 7 bidirectional clipboard copies (initial, text, file, 8x8 PNG) arrived |
+| Linux host: `logind` lock, GUI window & tray | `loginctl lock-session` / `unlock-session`; Helio GUI app on Vulkan across a GNOME-hosted session | `helio-host` tracked `LockedHint` (`locked=true` / `locked=false`); Helio selected RTX 3070 Ti Vulkan, preserved `window.toml` at `1240x780`, and registered its `StatusNotifierItem` tray icon |
+| Linux client → Mac host: decode, Vulkan & audio | Ubuntu Wayland client paired over LAN (`helio pair`), streaming the real Mac host at 1920x1080@60 (HEVC, H.264, HEVC 4:4:4) with `afplay` audio | Out of the box on CUDA/NVDEC (`backend="cuda" hardware=true`, `0b2deea`): HEVC (1.22–1.30 ms decode), H.264 (1.85–1.96 ms) and HEVC 4:4:4 (1.18–1.24 ms) rendered on RTX 3070 Ti Vulkan in 0.2–0.3 ms (9.1–10.3 ms end-to-end, 0 loss); PipeWire played stereo audio |
+| Linux client → Mac host: input, clipboard, loss & blackout | `HELIO_TEST_INPUT` into macOS TextEdit; all 7 Wayland clipboard copies; `HELIO_TEST_LOSS=5:3`; `HELIO_TEST_BLACKOUT=6:3` with `HELIO_TEST_SNAPSHOT` | TextEdit received `"Hé from Linux!\nab"`; all 7 bidirectional clipboard copies arrived; 5% burst loss (3 lost, 3 recoveries) and 3 s blackout recovered within 1 s with post-recovery 1920x1045 snapshots |
+| Linux host benchmarks | Helio-only real-hardware suite ([benchmarks.md](benchmarks.md#linux-host-real-hardware)) | 1080p60/1440p60/3024x1890@60 click-to-frame, game clicks, unrecorded frames shown, host/client load, starts (0.62 s median) and 5 min idle (0.29% CPU) measured on `ec1c8c7` |
+
+Not run for this release: Intel and AMD VA-API on real hardware; KDE Plasma
+and wlroots desktops on real hardware; controllers from Windows or Linux
+clients; real touchpads against Mac or Linux hosts; Intel Macs; a 59.94 Hz
+display; signed-to-signed Windows updates with UAC's prompt.
 
 ## Not audited
 
