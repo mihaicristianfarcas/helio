@@ -420,11 +420,32 @@ impl Platform {
         _shared: &Shared,
     ) {
         drop(display);
+        trim_heap();
     }
 
     /// Between sessions.
     pub fn idle(&mut self) {}
 }
+
+/// Ask glibc to return freed frame-buffer pages from per-thread malloc arenas
+/// to the OS once a session ends. Each PipeWire session runs on a fresh thread
+/// and allocates three 14–23 MB frame buffers; without trimming, glibc retains
+/// ~30–125 MB per session in unused arenas across consecutive sessions
+/// (measured on Ubuntu 24.04 x86_64 across nine 1080p–3024×1890 sessions).
+#[cfg(target_env = "gnu")]
+fn trim_heap() {
+    extern "C" {
+        fn malloc_trim(pad: libc::size_t) -> libc::c_int;
+    }
+    // SAFETY: `malloc_trim(0)` is thread-safe in glibc and only releases
+    // unused pages from freed heap chunks back to the OS.
+    unsafe {
+        malloc_trim(0);
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+fn trim_heap() {}
 
 /// How long since the X server last had input of any kind (XTest's
 /// included): the session tells someone at the host from its agent by when
