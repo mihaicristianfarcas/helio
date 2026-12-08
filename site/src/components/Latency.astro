@@ -14,12 +14,12 @@ import {
   CLIENT_CPU,
   LOSS,
   MEMORY,
-  NARROWING,
   NARROWING_FREEZES,
   NARROWING_MBPS,
   RETURN,
   SETUP,
   START,
+  UNRECORDED_CPU,
   UNRECORDED_FRAMES,
   type Versus,
 } from '../lib/facts';
@@ -40,10 +40,10 @@ const tiles = [
     mode: '1440p at 120 fps',
   },
   {
-    figure: pct(NARROWING.helio),
-    what: 'still shown when the link narrows to 20 Mbit/s',
-    moonlight: theirs(NARROWING, pct),
-    mode: '1440p at 60 fps',
+    figure: pct(LOSS.helio),
+    what: 'of frames shown with 5% packet loss',
+    moonlight: theirs(LOSS, pct),
+    mode: '1440p at 120 fps, 0 freezes',
   },
   {
     figure: `${START.helio.toFixed(1)} s`,
@@ -128,22 +128,21 @@ const rows = [
         {SETUP} <a href={`${base}docs/benchmarks/`}>Every figure, and how it was taken</a>
       </p>
       <ul class="points">
-        <Point icon="wifi-off" title={`${pct(LOSS.helio)} with 5% of packets lost`}>
-          Adaptive FEC rebuilds what a bad link drops at 1440p120; Moonlight stays at its {theirs(LOSS, pct)} recorded
-          baseline.
+        <Point icon="activity" title={`${pct(UNRECORDED_CPU.helio)} client CPU, unrecorded`}>
+          Without screen recording at 1440p120, Helio uses 14–15% of one core against Moonlight’s 35–36% (58–60% less).
         </Point>
         <Point icon="bolt" title={`${Math.round(NARROWING_MBPS.helio)} Mbit/s when the link narrows`}>
           Adapts to a 20 Mbit/s bottleneck over a 40 s read ({NARROWING_FREEZES.helio} freezes/min); Moonlight keeps
           sending {theirs(NARROWING_MBPS, (n) => `${Math.round(n)} Mbit/s`)} ({theirs(NARROWING_FREEZES, (n) => `${n}`)}{' '}
           freezes/min).
         </Point>
-        <Point icon="return" title={`${RETURN.helio.toFixed(1)} s to come back`}>
+        <Point icon="return" title={`${RETURN.helio.toFixed(2)} s to come back`}>
           Back within a minute, a Windows host still has your display ready; Moonlight{' '}
           {theirs(RETURN, (n) => `${n.toFixed(1)} s`)} each time.
         </Point>
         <Point icon="clock" title={`${pct(UNRECORDED_FRAMES.helio)} of frames, unrecorded`}>
-          Helio and Moonlight + Sunshine both deliver ~100% at 1440p120 without recording; Apollo’s default
-          multi-monitor layout drops to 88–92%.
+          With the host monitor awake and nothing recording the screen, all three stacks deliver ~100% of frames at
+          1440p120.
         </Point>
         <Point icon="laptop" title={`${MEMORY.helio} MB, an hour in`}>
           The client’s memory after 60 minutes, as in its first minute; Moonlight’s{' '}
