@@ -1,16 +1,17 @@
 # How it's built and verified
 
 What stands behind Helio, and what does not, so you can decide how far to
-trust it. The counts of commits, pull requests and tests here were taken at
-commit `ec1c8c7` on 2026-12-08.
+trust it. The counts of commits and pull requests here were taken at commit
+`b56c3f0` on 2026-12-08, and the CI test counts from run `48129242652` at
+`0b2deea` (the last code change).
 
 ## Built with AI coding agents
 
 Helio is written with AI coding agents, under the rules in
 [AGENTS.md](../AGENTS.md): how code, comments, documentation and commits are
 written, what has to be measured, what has to stay private. The history
-shows it: 372 of the 391 commits on `main` that no bot made, merges aside,
-carry a `Co-Authored-By` line naming Claude; the other 19 carry no such
+shows it: 372 of the 397 commits on `main` that no bot made, merges aside,
+carry a `Co-Authored-By` line naming Claude; the other 25 carry no such
 line.
 
 ## How changes are reviewed
@@ -23,7 +24,7 @@ GitHub enforces the pull request and four of the CI checks below
 conversations resolved, so `main`'s history is linear, and `main` takes no
 force push or deletion. GitHub does not enforce the review: branch
 protection asks for no approvals, and the reviews happen outside GitHub, so
-none of the 102 merged pull requests shows one.
+none of the 103 merged pull requests shows one.
 
 The rest of what protects a release:
 
@@ -62,14 +63,14 @@ version, it does all of that and publishes nothing.
 
 ### The tests
 
-The workspace has 915 test functions, and each system runs the ones that
-apply to it (CI's run of `ec1c8c7`):
+The workspace has 916 test functions, and each system runs the ones that
+apply to it (CI's run of `0b2deea`):
 
 | System | Passed | Ignored | Failed |
 |---|---|---|---|
 | macOS | 793 | 2 | 0 |
-| Windows | 817 | 6 | 0 |
-| Linux | 781 | 3 | 0 |
+| Windows | 818 | 6 | 0 |
+| Linux | 782 | 3 | 0 |
 
 To count them:
 
