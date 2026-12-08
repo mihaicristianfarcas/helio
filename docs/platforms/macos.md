@@ -320,7 +320,10 @@ seconds and prints each channel's level.
   machine streaming HEVC at 1280x800: a Linux client (an Ubuntu 24.04
   virtual machine, decoding in software) and a Mac client (macOS 27.2.1)
   each got the keyframe, decoded 56 frames in the next second, and showed
-  the whole picture. With 5% loss in bursts of 3, the Linux client's five
+  the whole picture. On real hardware (M4 Pro host to a Windows 11 client
+  decoding with D3D11VA, `HELIO_TEST_BLACKOUT=5:3` and `8:3`), the host
+  likewise sent a keyframe and the Windows client recovered within the
+  second. With 5% loss in bursts of 3, the Linux client's five
   losses after the session's first second were each repaired by a refresh;
   the two in that first second, before any frame counts as arrived, by a
   keyframe.

@@ -1,19 +1,19 @@
 # Benchmarks
 
-What Helio costs, measured. First Helio 0.10.0 against Moonlight streaming
-from Sunshine and from Apollo, on the same two computers and the same way
-for each; then [Helio's own parts](#helios-own-parts), measured by
-themselves. Every figure says what it was measured on.
+What Helio costs, measured. First Helio 0.11.0 (`main` at `ec1c8c7`) against
+Moonlight streaming from Sunshine and from Apollo, on the same two computers
+and the same way for each; then [Helio's own parts](#helios-own-parts),
+measured by themselves. Every figure says what it was measured on.
 
 ## Test setup
 
 | | |
 |---|---|
 | Client | 14" MacBook Pro (Mac16,8), Apple M4 Pro, 24 GB, macOS 27.2.1 (26B131); its built-in display, 120 Hz, in a scaled mode drawn at 3600x2338; 1 Gbit/s Ethernet through a USB adapter, Wi-Fi off, on AC power |
-| Host | Windows 11 Pro (build 26300.9974; build 26200.9974 in the 2026-11-20–23 runs), AMD Ryzen 7 5700X, 16 GB, NVIDIA GeForce RTX 3070 Ti (driver 617.14), High performance power plan; one 2560x1440 144 Hz monitor, switched off at its power button (still connected over EDID); 1 Gbit/s Ethernet |
-| Network | both machines on one 1 Gbit/s Ethernet switch (2026-12-02) or one home router (2026-11-20–23), LAN only |
-| Stacks | Helio 0.10.0 as client and host (the same build on both); Moonlight 6.2.0 as the client of Sunshine 2026.914.233613 and of Apollo 0.4.6 |
-| When | Click to frame, frames shown and load: 2026-12-02, all three stacks interleaved in one session. Earlier series (other conditions, starts, long sessions, bad links, host at rest): 2026-11-20 to 2026-11-23, as noted in each section |
+| Host | Windows 11 Pro (build 26300.9974; build 26200.9974 in the 2026-11-20–23 runs), AMD Ryzen 7 5700X, 16 GB, NVIDIA GeForce RTX 3070 Ti (driver 617.14), High performance power plan; one 2560x1440 144 Hz monitor, awake in the 2026-12-08 runs (switched off at its power button in the earlier runs, still connected over EDID); 1 Gbit/s Ethernet |
+| Network | both machines on one 1 Gbit/s Ethernet switch (2026-12-08, 2026-12-02) or one home router (2026-11-20–23), LAN only |
+| Stacks | Helio 0.11.0 (`ec1c8c7`) as client and host (the same build on both); Moonlight 6.2.0 as the client of Sunshine 2026.914.233613 and of Apollo 0.4.6 |
+| When | Click to frame, frames shown, load, demanding game, starts (monitor awake), link narrowing and host at rest (Helio, Apollo): 2026-12-08, all three stacks interleaved in one session where compared same-day. Helio's V-Sync off, frame pacing, random loss and delay-with-loss runs: 2026-12-08, against Moonlight's 2026-11-20–22 baselines (plus monitor-asleep starts, long sessions and Sunshine at rest from 2026-11-20–22), as noted in each section |
 
 One host stack runs at a time: the other two's services are stopped.
 Every stack streams HEVC, 4:2:0, SDR, stereo sound not played on the host,
@@ -44,9 +44,9 @@ setting):
 
 | Mode | Moonlight's setting | On the wire: Moonlight + Apollo / + Sunshine | Helio's setting at equal wire | On the wire: Helio |
 |---|---|---|---|---|
-| 1920x1080, 60 fps | 20 Mbit/s | 20.3 / 20.3 Mbit/s | 14 Mbit/s | 19.3 |
-| 2560x1440, 120 fps | 57 | 55.3 / 55.3 | 45 | 56.5 |
-| 3840x2160, 120 fps | 113 | 116.1 / – | 88 | 116.3 |
+| 1920x1080, 60 fps | 20 Mbit/s | 20.1 / 20.2 Mbit/s | 14 Mbit/s | 19.2 |
+| 2560x1440, 120 fps | 57 | 55.1 / 55.0 | 45 | 56.7 |
+| 3840x2160, 120 fps | 113 | 115.9 / – | 88 | 115.4 |
 
 (`L4n` below runs at 2560x1440 at 60 fps: Moonlight at 40 Mbit/s and Helio
 at 30 Mbit/s, about 38.5 Mbit/s on the wire for every stack.)
@@ -71,156 +71,153 @@ recorded runs.
 
 **What the probe takes by itself**: with no stream, the scene drawn on the
 Mac and clicked through the same probe (`tools/bench/local-mac`), a click
-took **13.10 ms** (25 clicks after dropping the first two; 13.42 ms across
-all 27 measured clicks) immediately before the 2026-12-02 session, and
-**12.63 ms** (29 clicks; 13.43 ms across all 31) immediately after it
-(`runs/clean/floor-before`, `runs/clean/floor-after`).
+took **12.01 ms** (30 clicks after dropping the first two, 8 skipped)
+immediately before the 2026-12-08 session, and **10.62 ms** (31 clicks,
+7 skipped) immediately after it (`runs/0.11.0/floor-before`,
+`runs/0.11.0/floor-after`).
 
 In the click-to-frame tables, both the per-stack medians and the
 differences between stacks use the pooled median over all clicks (leaving
 out the first two clicks of each run, which bring the scene's window to
 the front), with a 95% two-level bootstrap interval over runs and clicks;
 where the interval holds zero, the table says the two match. (With three
-runs per setting in the 2026-12-02 interleaved series, intervals are
+runs per setting in the 2026-12-08 interleaved series, intervals are
 indicative rather than exact.) Client CPU is measured from accumulated
 user + system CPU time before and after the 20 s noise phase
 (`ps -o time=`), the same way host CPU is measured on Windows.
 
 A series is named by the folder its runs were written to, as
-`runs/clean/A`: under `target/bench/` on the Mac that ran it, and not in
+`runs/0.11.0/A`: under `target/bench/` on the Mac that ran it, and not in
 the repository. The plans that made them are in `tools/bench/plans/`, and
 the tools in [development.md](development.md#benchmarks).
 
-**The two 60 fps fixes.** Helio 0.10.0 differs from its release candidate
-in two ways, both for 60 fps streams: the client's full screen goes
-straight to the display, and Helio Host's virtual display refreshes at 120
-Hz for a 60 fps stream. A section measured on the release candidate says
-so, and why its figures still hold.
-
 ## Click to frame, recorded
 
-Series A (2026-12-02): three modes, three interleaved runs of 38 clicks
-per stack (114 clicks per setting, **0 skipped clicks**, `runs/clean/A`).
+Series A (2026-12-08): three modes, three interleaved runs of 38 clicks
+per stack (114 clicks per setting, **0 skipped clicks**, `runs/0.11.0/A`).
 The flash drawn once per click, as a click on a still desktop. Median
 (95th percentile), ms:
 
 | Mode | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine | Helio against Apollo | Helio against Sunshine |
 |---|---|---|---|---|---|
-| 1920x1080, 60 fps | 21.4 (34.2) | 23.0 (30.8) | 28.0 (60.5) | matches (−1.6, −3.0 to +1.6) | **6.6 faster** (3.0 to 8.8) |
-| 2560x1440, 120 fps | 23.8 (39.0) | 26.0 (42.1) | 29.3 (59.7) | **2.2 faster** (0.3 to 5.1) | **5.5 faster** (2.1 to 9.1) |
-| 3840x2160, 120 fps | 27.0 (39.7) | 31.3 (43.3) | – | **4.3 faster** (1.5 to 6.4) | – |
+| 1920x1080, 60 fps | 21.8 (35.9) | 23.1 (35.0) | 25.6 (48.9) | matches (−1.3, −3.7 to +2.7) | **3.8 faster** (0.2 to 8.2) |
+| 2560x1440, 120 fps | 21.2 (33.7) | 25.0 (37.8) | 29.8 (67.4) | **3.8 faster** (1.0 to 5.1) | **8.6 faster** (4.7 to 19.1) |
+| 3840x2160, 120 fps | 26.3 (39.0) | 30.4 (44.1) | – | **4.0 faster** (0.2 to 6.4) | – |
 
-Series F (2026-12-02): the flash drawn every refresh, as in a game, three
+Series F (2026-12-08): the flash drawn every refresh, as in a game, three
 interleaved runs of 38 clicks per stack (114 clicks per setting, **0
-skipped clicks**, `runs/clean/F`):
+skipped clicks**, `runs/0.11.0/F`):
 
 | Mode | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine | Helio against Apollo | Helio against Sunshine |
 |---|---|---|---|---|---|
-| 1920x1080, 60 fps | 55.2 (68.7) | 56.4 (69.5) | 60.8 (84.9) | matches (−1.3, −4.3 to +2.6) | **5.6 faster** (1.1 to 9.1) |
-| 2560x1440, 120 fps | 52.7 (65.4) | 53.9 (64.3) | 56.7 (81.8) | matches (−1.2, −4.3 to +1.7) | **4.0 faster** (0.5 to 6.8) |
+| 1920x1080, 60 fps | 53.9 (67.9) | 56.8 (69.8) | 62.4 (79.2) | matches (−2.9, −5.3 to +0.8) | **8.5 faster** (3.5 to 10.7) |
+| 2560x1440, 120 fps | 52.5 (62.8) | 55.4 (67.0) | 54.9 (65.9) | matches (−2.9, −7.0 to +0.4) | matches (−2.5, −7.2 to +0.3) |
 
 In series F the host's own mouse-down-to-present time (`host_flash_ms`)
-was 8.1 ms on Helio (120 Hz virtual display) and 6.6–8.1 ms on Apollo and
+was 8.2 ms on Helio (120 Hz virtual display) and 6.6–8.1 ms on Apollo and
 Sunshine (120–144 Hz), so Helio's results do not come from a faster host
 refresh.
 
 ## Frames shown
 
-**Unrecorded** (2026-12-02, `runs/unrecorded`, two 20 s runs per setting
-on the counter scene, nothing recording the screen): what each client's
-own statistics report (`helio_client::stats=debug` on Helio; Moonlight's
-`Global video stats` rendered / decoded ratio):
+**Unrecorded** (2026-12-08, `runs/0.11.0/unrecorded`, two 20 s runs per
+setting on the counter scene with the host monitor awake, nothing
+recording the screen): what each client's own statistics report
+(`helio_client::stats=debug` on Helio; Moonlight's `Global video stats`
+rendered / decoded ratio):
 
 | Mode | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine |
 |---|---|---|---|
-| 1920x1080, 60 fps | 100.0% (60.0–60.1 fps, 0 lost) | 99.94–100.0% (0.00–0.07% jitter drops) | 99.94–100.0% (0.00–0.07% jitter drops) |
-| 2560x1440, 120 fps | 100.0% (118.9–119.7 fps, 0 lost) | 88.0–91.5% (1.85–2.21% jitter drops, 6.5–11.3 ms queue) | 99.96–100.0% (0.00–0.03% jitter drops, 0.05–0.18 ms queue) |
+| 1920x1080, 60 fps | 99.92–100.0% (59.9–60.0 fps, 0 lost) | 100.0% (0.00% jitter drops) | 99.92–99.94% (0.07% jitter drops) |
+| 2560x1440, 120 fps | 99.89–99.96% (118.5–118.8 fps, 0 lost) | 99.90–100.0% (0.00–0.10% jitter drops, 0.10–0.16 ms queue) | 99.93–99.96% (0.04–0.07% jitter drops, 0.05–0.12 ms queue) |
 
-Without screen recording, **Helio and Moonlight + Sunshine both deliver
-~100% of frames**. Moonlight + Apollo drops ~9–12% of frames at 1440p120
-even unrecorded (with 6.5–11.3 ms of frame-queue delay) under Apollo's
-default layout where the 144 Hz physical monitor stays active beside its
-120 Hz virtual display.
+Without screen recording and with the host's physical monitor awake,
+**all three stacks deliver ~100% of frames**. (In the 2026-12-02 session,
+with the 144 Hz physical monitor switched off at its power button beside
+Apollo's 120 Hz virtual display, Moonlight + Apollo dropped to 88.0–91.5%
+at 1440p120 with 6.5–11.3 ms of frame-queue delay.)
 
-**While the client's screen is recorded** (series A, 2026-12-02,
+**While the client's screen is recorded** (series A, 2026-12-08,
 `counter / noise`, share of the host's presented frames seen by
 ScreenCaptureKit):
 
 | Mode | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine |
 |---|---|---|---|
-| 1920x1080, 60 fps | 96.6% / 96.4% | 78.9% / 76.3% | 91.8% / 91.9% |
-| 2560x1440, 120 fps | 97.8% / 98.0% | 86.4% / 88.7% | 83.2% / 86.7% |
-| 3840x2160, 120 fps | 97.8% / 97.8% | 83.9% / 86.3% | – |
+| 1920x1080, 60 fps | 87.2% / 96.0% | 72.5% / 91.4% | 94.2% / 90.7% |
+| 2560x1440, 120 fps | 99.1% / 98.1% | 84.6% / 85.8% | 84.8% / 81.4% |
+| 3840x2160, 120 fps | 97.9% / 96.9% | 87.6% / 84.8% | – |
 
-The gap for Moonlight + Sunshine while recorded (83–87% vs 99.96–100%
-unrecorded) is a recording effect: ScreenCaptureKit forces macOS
-WindowServer compositing, which Helio detects and adapts to by queuing up
-to three drawables (`GlassPath`), whereas Moonlight does not.
+The gap for Moonlight while recorded (81–88% vs 99.9–100% unrecorded) is a
+recording effect: ScreenCaptureKit forces macOS WindowServer compositing,
+which Helio detects and adapts to by queuing up to three drawables
+(`GlassPath`), whereas Moonlight does not.
 
 ## Load
 
-Series A (2026-12-02), on noise at full equal-wire bitrate, median of
+Series A (2026-12-08), on noise at full equal-wire bitrate, median of
 three interleaved runs (exact CPU-time delta on both client and host):
 
 | Mode | Client CPU, % of a core: Helio / Apollo's Moonlight / Sunshine's | Client RAM, MB | Host: the stack's CPU, % of a core | Host GPU / encoder | Host board power |
 |---|---|---|---|---|---|
-| 1920x1080, 60 fps | 14.0 / 24.6 / 25.0 | 97 / 215 / 216 | 5.3 / 5.3 / 4.9 | 10% / 10%, 11% / 10%, 8% / 10% | 97.6 / 98.7 / 97.6 W |
-| 2560x1440, 120 fps | 24.1 / 38.5 / 39.3 | 98 / 224 / 226 | 9.9 / 12.1 / 8.8 | 16% / 33%, 17% / 33%, 15% / 33% | 103.3 / 103.9 / 103.2 W |
-| 3840x2160, 120 fps | 27.7 / 37.8 / – | 100 / 251 / – | 8.4 / 18.1 / – | 19% / 65%, 21% / 65% | 137.6 / 138.9 W |
+| 1920x1080, 60 fps | 13.7 / 24.2 / 24.4 | 101 / 216 / 217 | 6.3 / 4.4 / 4.0 | 11% / 10%, 11% / 10%, 8% / 10% | 96.8 / 98.2 / 97.2 W |
+| 2560x1440, 120 fps | 24.7 / 38.0 / 38.7 | 102 / 226 / 227 | 7.7 / 8.5 / 8.0 | 15% / 33%, 17% / 33%, 15% / 33% | 102.5 / 103.3 / 102.8 W |
+| 3840x2160, 120 fps | 29.2 / 38.2 / – | 104 / 252 / – | 8.8 / 18.4 / – | 19% / 65%, 21% / 65% | 137.4 / 138.7 W |
 
 The client CPU advantage holds with nothing recording the screen too
-(`runs/unrecorded`, counter scene): at 1920x1080 at 60 fps Helio took
-10.0–10.6% of a core against Moonlight's 22.4–23.4%, and at 2560x1440 at
-120 fps 15.6–15.8% against Moonlight's 33.6–36.8%.
+(`runs/0.11.0/unrecorded`, counter scene): at 1920x1080 at 60 fps Helio
+took 8.3–8.4% of a core against Moonlight's 21.6–21.8%, and at 2560x1440
+at 120 fps 14.4–14.8% against Moonlight's 34.8–36.1%.
 
 ## Under other conditions
 
-Measured in the earlier 2026-11-20 to 2026-11-23 cross-day runs (Helio:
-`runs/1.0-fix`, 2026-11-23; Moonlight: `runs/1.0`, 2026-11-20–22; five
-runs each, recorded; note that Moonlight's own cross-day drift across
-those days was ±2.0 ms):
+Helio 0.11.0 (`runs/0.11.0/B-helio`, `A`, `P-helio`, 2026-12-08, three runs
+each, host monitor awake) against Moonlight's 2026-11-20–22 runs
+(`runs/1.0/B`, `E`, `P`, five runs each, recorded; Moonlight's own
+cross-day drift across those days was ±2.0 ms):
 
 | Condition | 1920x1080, 60 fps: Helio against Apollo / Sunshine | 2560x1440, 120 fps |
 |---|---|---|
-| V-Sync off on both clients (`B`) | matches / matches | **3.4 faster** / matches |
-| Encryption on for Sunshine and Apollo (`E`; Helio always encrypts) | **2.6 faster** / matches | **3.6 faster** / matches |
-| Frame pacing on in both clients (`P`) | matches / 3.4 ms slower | matches / 2.6 ms slower |
+| V-Sync off on both clients (`B`) | **5.3 faster** / matches | **7.5 faster** / **4.8 faster** |
+| Encryption on for Sunshine and Apollo (`E`; Helio always encrypts) | **6.1 faster** / matches | **7.7 faster** / **7.3 faster** |
+| Frame pacing on in both clients (`P`) | **3.6 faster** / matches | matches / matches |
 
-**Under a demanding game** (`G`, 2026-11-20–23): the scene draws as fast
-as the host's GPU allows, with heavy work for every pixel (90 fps at
-2560x1440 with no stream, the GPU 88–99% busy), streamed at 2560x1440 at
-120 fps while recorded; no clicks. Of the frames the scene drew, the share
-shown on counter / noise: Helio 95.7% / 94.0%, Apollo 93.5% / 90.2%,
-Sunshine 94.1% / 93.2%. (`scene_fps` was not recorded in that summary.)
+**Under a demanding game** (`G`, 2026-12-08, `runs/0.11.0/G`, three
+interleaved runs per stack): the scene draws as fast as the host's GPU
+allows, with heavy work for every pixel (GPU 99% busy, `scene_fps` 82.0 on
+every stack), streamed at 2560x1440 at 120 fps while recorded; no clicks.
+Of the frames the scene drew, the share shown on counter / noise: Helio
+**94.8% / 95.1%**, Apollo **93.6% / 92.8%**, Sunshine **94.7% / 94.8%**.
+Client CPU on noise: Helio 18.5% of a core (102 MB RAM) against Moonlight's
+30.5–30.6% (226 MB); host CPU: Helio 4.1% against Apollo's 6.5% and
+Sunshine's 5.9%.
 
 ## Starting a stream
 
-Measured on 2026-11-21, on the release candidate before the two 60 fps
-fixes. At this mode Helio Host is the same in both builds: a
-120 fps stream gets a 120 Hz display either way. The client's full-screen
-window changed between them. From starting the client to its first video
-in the client's log (Helio's decoder built from the first keyframe,
-Moonlight's first video packet), 2560x1440 at 120 fps, the host's monitor
-on (`runs/1.0/S-monitor-on`).
+From starting the client to its first video in the client's log (Helio's
+decoder built from the first keyframe, Moonlight's first video packet),
+2560x1440 at 120 fps. Monitor-awake rows were measured on 2026-12-08
+(`runs/0.11.0/starts`, 10 starts per stack per condition); the
+monitor-asleep row is from 2026-11-21 on the 0.10.0 release candidate
+(`runs/1.0/S-monitor-on`).
 
 When a session ends, Helio Host keeps its virtual display, with the
 host's monitor off, for 60 s, for a client that comes back
 (`LINGER` in `helio-host/src/platform.rs`). A start in that minute skips
 making the display and taking the monitor out of the desktop. Each
 condition's first start came after the host's service had started, with
-nothing kept; every later start came 3 to 25 s after the session before
+nothing kept; every later start came 3 or 10 s after the session before
 it. So Helio's two kinds of start are apart:
 
 | Before the start | Helio, first start: nothing kept (1 start) | Helio, the later starts: median (slowest) | Moonlight + Apollo: median (slowest) | Moonlight + Sunshine: median (slowest) |
 |---|---|---|---|---|
-| The monitor awake, 10 s after the last session (20 starts) | 1.14 s | 0.42 s (0.44) | 2.82 s (2.89) | 4.26 s (16.06) |
-| The monitor asleep (10) | 1.02 s | 1.52 s (1.74)* | 2.98 s (3.04) | 4.53 s (4.96) |
-| Right after the last session, 3 s (10) | 1.23 s | 0.42 s (0.43) | 2.84 s (2.88) | 4.24 s (16.60) |
+| The monitor awake, 10 s after the last session (10 starts) | 1.21 s | 0.34 s (0.37) | 2.81 s (2.86) | 4.27 s (15.86) |
+| The monitor asleep (10, 2026-11-21) | 1.02 s | 1.52 s (1.74)* | 2.98 s (3.04) | 4.53 s (4.96) |
+| Right after the last session, 3 s (10 starts) | 0.94 s | 0.34 s (0.35) | 2.81 s (2.84) | 4.28 s (15.86) |
 
 Apollo's and Sunshine's first start of a condition took as long as the
-rest (Apollo 2.84, 2.99 and 2.88 s), except Sunshine's first start after
-its service started (16.06 and 16.60 s, the slowest figures above), so
-one column each covers both. All 120 starts streamed.
+rest (Apollo 2.78–2.83 s), except Sunshine's first start after its service
+started (15.86 s, the slowest figures above), so one column each covers
+both. Every start streamed.
 
 \* With the monitor asleep, the second start took 0.41 s and the other
 eight 1.51–1.74 s; the bench's logs do not say whether Helio Host had
@@ -228,11 +225,10 @@ kept the display for them.
 
 ## Long sessions
 
-Measured on 2026-11-22, on the release candidate before the two 60 fps
-fixes, where Helio Host is the same at this
-mode, as above: one stream of an hour per stack, 2560x1440 at 120 fps on
-the counter scene, read for 20 s every minute (`runs/1.0/K`). Every stack
-streamed the whole hour, and neither side's memory grew:
+Measured on 2026-11-22, on the 0.10.0 release candidate: one stream of an
+hour per stack, 2560x1440 at 120 fps on the counter scene, read for 20 s
+every minute (`runs/1.0/K`). Every stack streamed the whole hour, and
+neither side's memory grew:
 
 | | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine |
 |---|---|---|---|
@@ -248,46 +244,49 @@ counter wraps every 9.1 minutes at 120 fps, and the version of
 ## Bad links
 
 The link impaired on the Mac (macOS's dummynet, both directions), the
-same for every stack, checked against known answers before each stack's
-runs (`runs/1.0/L-check`; `runs/1.0-fix/L-check` before Helio's). Three
-runs per setting, recorded (Helio: `runs/1.0-fix/L1`, `L3`; Moonlight:
-`runs/1.0/L1`, `L3`).
+same for every stack. Three runs per setting, recorded: `L1` and `L3`
+compare Helio 0.11.0 (`runs/0.11.0/L1-helio`, `L3-helio`, 2026-12-08)
+against Moonlight's 2026-11-20–22 runs (`runs/1.0/L1`, `L3`, checked
+against known answers in `runs/1.0/L-check`); `L4n` ran all three stacks
+interleaved on 2026-12-08 (`runs/0.11.0/L4n`).
 
 **Loss** (`L1`): random loss in both directions, the counter scene.
 Frames shown (hitches in brackets):
 
 | Mode | Stack | Clean | 0.5% | 1% | 2% | 5% |
 |---|---|---|---|---|---|---|
-| 1920x1080, 60 fps | Helio at equal wire* | 93.3% (7.8%) | 96.2% (4.1%) | 100.0% (2.8%) | 93.1% (7.6%) | 99.9% (0.9%) |
+| 1920x1080, 60 fps | Helio at equal wire* | 98.3% (2.8%) | 96.1% (4.1%) | 91.5% (9.5%) | 91.9% (9.5%) | 97.2% (5.5%) |
 | 1920x1080, 60 fps | Moonlight + Apollo | 65.2% (51.3%) | 85.3% (17.8%) | 88.6% (13.4%) | 87.9% (14.6%) | 86.7% (15.9%) |
 | 1920x1080, 60 fps | Moonlight + Sunshine | 86.4% (16.3%) | 89.3% (12.3%) | 89.8% (11.9%) | 89.0% (13.0%) | 88.5% (13.6%) |
-| 2560x1440, 120 fps | Helio at equal wire | 97.6% (4.6%) | 97.4% (2.5%) | 96.8% (3.3%) | 97.6% (2.4%) | 96.1% (4.2%) |
+| 2560x1440, 120 fps | Helio at equal wire | 98.0% (2.0%) | 98.1% (1.9%) | 97.9% (2.1%) | 98.2% (1.8%) | 97.9% (2.1%) |
 | 2560x1440, 120 fps | Moonlight + Apollo | 84.0% (18.7%) | 83.2% (19.7%) | 85.8% (16.1%) | 88.4% (12.9%) | 84.3% (18.0%) |
 | 2560x1440, 120 fps | Moonlight + Sunshine | 86.0% (16.2%) | 86.4% (15.5%) | 84.7% (17.9%) | 86.1% (15.7%) | 85.2% (16.9%) |
 
-At 2560x1440 at 120 fps Helio shows 96–98% of the frames from the clean
-link to 5% loss. Moonlight's frames shown stay where they are on the
-clean link, where recording costs it frames, so the loss it recovers
-from does not show in this figure. \* At 1920x1080 at 60 fps Helio's
-share moves from run to run with the recording, not with the loss (93.3%
-clean, 99.9% at 5%): the recording misses frames Helio shows (see
-[frames shown](#frames-shown)), so the row is a floor.
+At 2560x1440 at 120 fps Helio shows **97.9–98.2%** of the frames with
+**0 freezes** from the clean link through 5% loss. Moonlight's frames
+shown stay where they are on the clean link, where recording costs it
+frames, so the loss it recovers from does not show in this figure. \* At
+1920x1080 at 60 fps Helio's share moves from run to run with the
+recording, not with the loss (98.3% clean, 97.2% at 5%, 0 freezes): the
+recording misses frames Helio shows (see [frames shown](#frames-shown)),
+so the row is a floor.
 
 **Delay with loss** (`L3`): 1% loss with 10, 20 and 40 ms each way.
-Frames shown: Helio 96.6–98.8% at 2560x1440 at 120 fps at every delay,
-and 95.5–97.5%\* at 1920x1080 at 60 fps; Moonlight 84–88% and 70–91%,
-as on the clean link.
+Frames shown: Helio **98.1–98.3%** (0 freezes) at 2560x1440 at 120 fps at
+every delay, and 88.1–95.3%\* (0 freezes) at 1920x1080 at 60 fps;
+Moonlight 84–88% and 70–91%, as on the clean link.
 
-**The link narrowing mid-stream** (`L4n`): 60 Mbit/s, then 20 for 20
-seconds, then 60, at 2560x1440 at 60 fps on noise (about 38.5 Mbit/s on
-the clean link, every stack). Over the 40 s read:
+**The link narrowing mid-stream** (`L4n`, 2026-12-08, `runs/0.11.0/L4n`,
+three interleaved runs per stack): 60 Mbit/s, then 20 for 20 seconds, then
+60, at 2560x1440 at 60 fps on noise (about 38.5 Mbit/s on the clean link,
+every stack). Over the 40 s read:
 
 | | Helio at equal wire | Moonlight + Apollo | Moonlight + Sunshine |
 |---|---|---|---|
-| Frames shown, clean | 80.7%* | 87.3% | 89.1% |
-| Frames shown, narrowing | 84.8%* | 40.5% | 20.7% |
-| Freezes a minute, narrowing | 17.0 | 55.3 | 32.5 |
-| Arriving at the Mac, narrowing | 24.2 Mbit/s | 42.0 | 44.1 |
+| Frames shown, clean | 94.2%* | 90.6% | 88.4% |
+| Frames shown, narrowing | 82.3%* | 82.4% | 82.3% |
+| Freezes a minute, narrowing | 21.5 | 39.6 | 56.5 |
+| Arriving at the Mac, narrowing | 25.6 Mbit/s | 47.0 | 47.5 |
 
 \* At 60 fps, while recorded: the recording misses frames Helio shows
 (see [frames shown](#frames-shown)), so Helio's share is a floor.
@@ -299,10 +298,10 @@ link drops it).
 ## The host at rest
 
 Each stack's host running with no session, ten minutes each
-(`runs/1.0/idle`, on the release candidate before the two fixes; they
-change only sessions): Helio Host
-0.41% of a core and 60 MB; Sunshine 0.00% and 63 MB; Apollo 0.01% and
-59 MB.
+(`runs/0.11.0/idle`, 2026-12-08 for Helio Host and Apollo;
+`runs/1.0/idle`, 2026-11-20 for Sunshine): Helio Host **0.26% of a core
+and 60 MB** (down from 0.41% in 0.10.0 after the event-driven wait
+changes); Apollo 0.00% and 59 MB; Sunshine 0.00% and 63 MB.
 
 ## Not measured
 
@@ -313,7 +312,7 @@ change only sessions): Helio Host
   (`IOHIDSetModifierLockState` blocks 7–21 ms before posting the click and
   triggers host Caps Lock OSD popups under Moonlight). Measuring this
   cleanly needs an external hardware USB clicker (`tools/bench/pi/clicker.py`),
-  which has not been run on Helio 0.10.0.
+  which has not been run on Helio 0.11.0.
 - Other clients and hosts: Windows and Linux clients, a Linux host.
 
 ## Helio's own parts
@@ -359,7 +358,8 @@ section says otherwise:
   [development.md](development.md#test-hooks) (`HELIO_TEST_LOSS`,
   `HELIO_TEST_WIRE_LOSS`, ...).
 
-Micro-benchmark numbers below: Apple M4 Pro, rustc 1.98.1, 2026-09-27.
+Micro-benchmark numbers below: Apple M4 Pro, rustc 1.99.0, 2026-12-08
+(`ec1c8c7`).
 
 ## pq-boringtun (static ML-KEM authentication, 1280-byte path)
 
@@ -367,34 +367,34 @@ In memory, no sockets: exactly the per-peer state an `Endpoint` keeps.
 
 | What | Time | Notes |
 |---|---|---|
-| Complete handshake, both sides | 364 µs | initiation is 3 datagrams, 2,600 bytes (segmented) |
-| Encrypt a 1200-byte packet | 0.63 µs | 1.76 GiB/s |
-| Encrypt + decrypt, 1200 bytes | 1.38 µs | 827 MiB/s |
-| Encrypt + decrypt, 100 bytes (input, control) | 0.36 µs | |
+| Complete handshake, both sides | 351 µs | initiation is 3 datagrams, 2,600 bytes (segmented) |
+| Encrypt a 1200-byte packet | 0.62 µs | 1.81 GiB/s |
+| Encrypt + decrypt, 1200 bytes | 1.31 µs | 874 MiB/s |
+| Encrypt + decrypt, 100 bytes (input, control) | 0.35 µs | |
 
 At an 80 Mbit/s stream (~8,300 datagrams/s) encryption is ~5 ms of CPU per
 second, about 0.5% of one core, per side. A rekey every two minutes costs
-0.36 ms of CPU and, being off the data path, no stall.
+0.35 ms of CPU and, being off the data path, no stall.
 
 ## Data path
 
-Since 2026-09-30 (the optimization pass below; the earlier figures in
-brackets):
+Measured 2026-12-08 (earlier 2026-09-27 figures before the optimization
+pass in brackets):
 
 | What | 2 KB P-frame | 42 KB P-frame | 600 KB IDR |
 |---|---|---|---|
-| Packetize (split + RS parity) | 0.20 µs (0.44) | 5.1 µs (7.3) | 126 µs (156) |
-| Reassemble, no loss | 0.08 µs (0.48) | 1.2 µs (5.6) | 25 µs (88) |
-| Reassemble, one datagram lost per FEC block | 101 µs (102) | 119 µs (126) | 675 µs (763) |
+| Packetize (split + RS parity) | 0.20 µs (0.44) | 5.0 µs (7.3) | 125 µs (156) |
+| Reassemble, no loss | 0.08 µs (0.48) | 1.19 µs (5.6) | 24.6 µs (88) |
+| Reassemble, one datagram lost per FEC block | 100 µs (102) | 118 µs (126) | 670 µs (763) |
 
 `cargo bench -p helio-decode` measures the Annex-B split every frame
-goes through before VideoToolbox: 2.5 µs for a 120 KB frame (a SIMD
-start-code search), where the byte-at-a-time loop took 33 µs.
+goes through before VideoToolbox: 2.55 µs for a 120 KB frame (a SIMD
+start-code search), where the byte-at-a-time loop took 34.7 µs.
 
 42 KB is a busy 1080p60 frame at 20 Mbit/s; 600 KB a 4K keyframe.
 
-Audio: packetizing a 5 ms Opus packet costs 95 ns; recovering a block of four
-with one lost, 101 µs.
+Audio: packetizing a 5 ms Opus packet costs 80 ns; recovering a block of four
+with one lost, 100 µs.
 
 ### What the numbers say
 
