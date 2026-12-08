@@ -2,14 +2,14 @@
 
 What stands behind Helio, and what does not, so you can decide how far to
 trust it. The counts of commits, pull requests and tests here were taken at
-commit `f67defb` on 2026-12-06.
+commit `ec1c8c7` on 2026-12-08.
 
 ## Built with AI coding agents
 
 Helio is written with AI coding agents, under the rules in
 [AGENTS.md](../AGENTS.md): how code, comments, documentation and commits are
 written, what has to be measured, what has to stay private. The history
-shows it: 360 of the 379 commits on `main` that no bot made, merges aside,
+shows it: 372 of the 391 commits on `main` that no bot made, merges aside,
 carry a `Co-Authored-By` line naming Claude; the other 19 carry no such
 line.
 
@@ -23,7 +23,7 @@ GitHub enforces the pull request and four of the CI checks below
 conversations resolved, so `main`'s history is linear, and `main` takes no
 force push or deletion. GitHub does not enforce the review: branch
 protection asks for no approvals, and the reviews happen outside GitHub, so
-none of the 98 merged pull requests shows one.
+none of the 102 merged pull requests shows one.
 
 The rest of what protects a release:
 
@@ -62,14 +62,14 @@ version, it does all of that and publishes nothing.
 
 ### The tests
 
-The workspace has 906 test functions, and each system runs the ones that
-apply to it (CI's run of `f67defb`):
+The workspace has 915 test functions, and each system runs the ones that
+apply to it (CI's run of `ec1c8c7`):
 
 | System | Passed | Ignored | Failed |
 |---|---|---|---|
-| macOS | 784 | 2 | 0 |
+| macOS | 793 | 2 | 0 |
 | Windows | 817 | 6 | 0 |
-| Linux | 780 | 3 | 0 |
+| Linux | 781 | 3 | 0 |
 
 To count them:
 
@@ -136,10 +136,10 @@ Each platform's page has the detail, with its measurements:
 
 | | Verified | Not verified |
 |---|---|---|
-| macOS client | A 14" MacBook Pro with an M4 Pro, on macOS 26 and 27: the figures in [benchmarks.md](benchmarks.md), HDR and 4:4:4 from a Windows host | Intel Macs; a 59.94 Hz display |
-| macOS host | The same Mac, client and host on one machine: loss recovery, restarts, HDR, 5.1 and 7.1 through BlackHole 16ch. A macOS 26.6 virtual machine on it, streamed to it: [the release's checks](#the-releases-own-checks) | Intel Macs; a Mac host streamed by another real Mac |
-| Windows host | Windows 11 25H2 with an RTX 3070 Ti and SudoVDA: the same figures, long sessions under injected loss, controllers, Wake-on-LAN. Without NVENC or SudoVDA, in a Windows 11 24H2 Arm virtual machine: a still desktop, and keyboard, mouse and a controller from a Mac ([the release's checks](#the-releases-own-checks)). Installing and removing the drivers: on GitHub's x64 runner | AV1 encoding (that GPU has none); a real AMD or Intel GPU; motion at a full frame rate in software |
-| Windows client | Streaming the same PC, on Windows 11 25H2. A PC with no video decoder, in a virtual machine: the stream ends with the reason | Keyboard, mouse and controllers streaming another machine; on-glass timing on a real monitor |
+| macOS client | A 14" MacBook Pro with an M4 Pro, on macOS 26 and 27: the figures in [benchmarks.md](benchmarks.md), HDR, 4:4:4, stereo and 7.1 sound, clipboard and permissions from a Windows host | Intel Macs; a 59.94 Hz display |
+| macOS host | The same Mac: streamed to itself (loss recovery, restarts, HDR, 5.1 and 7.1 through BlackHole 16ch) and streamed to a real Windows 11 PC ([the release's checks](#the-releases-own-checks)). A macOS 26.6 virtual machine on it, streamed to it | Intel Macs; a Mac host streamed by another real Mac |
+| Windows host | Windows 11 25H2 with an RTX 3070 Ti and SudoVDA: the figures in [benchmarks.md](benchmarks.md), HDR, 4:4:4, stereo and 7.1 sound, long sessions under injected loss, controllers, Wake-on-LAN, clipboard, permissions and the 5 SudoVDA hardware tests. Without NVENC or SudoVDA, in a Windows 11 24H2 Arm virtual machine: a still desktop, and keyboard, mouse and a controller from a Mac ([the release's checks](#the-releases-own-checks)). Installing and removing the drivers: on GitHub's x64 runner | AV1 encoding (that GPU has none); a real AMD or Intel GPU; motion at a full frame rate in software |
+| Windows client | Streaming a real macOS host on Windows 11 25H2 with an RTX 3070 Ti (D3D11VA HEVC and H.264, stereo sound, keyboard and mouse input, 5% burst loss, 3 s blackout recovery, clipboard both ways; [the release's checks](#the-releases-own-checks)). Streaming the same PC. A PC with no video decoder, in a virtual machine: the stream ends with the reason | Controllers streaming another machine; on-glass timing on a real monitor; touchpad scroll distance |
 | Windows signing | The first signed build: its signatures and the engine's refusals on GitHub's x64 runner; installing over a host with hosting on, through SmartScreen and UAC, on Windows 11 25H2 ([Windows](platforms/windows.md#helio-the-client)). Helio's own update to the signed 0.10.0, with hosting on, in a virtual machine | An update from one signed version to the next; UAC's prompt during an update; a browser's own download warning; Smart App Control turned on |
 | Linux client | An Ubuntu 24.04 container: Linux to Linux, and a Windows host over a VPN. Ubuntu 24.04 Arm virtual machines, streaming a Linux, a macOS and a Windows host: [the release's checks](#the-releases-own-checks) | Real hardware: VA-API, controllers, a real compositor, keyboard and mouse through the window |
 | Linux host | The container, with X11 and the portal in a nested GNOME. Ubuntu 24.04 Arm virtual machines, streamed to a Linux client and to a Mac: [the release's checks](#the-releases-own-checks). GNOME's virtual display on headless mutter 46 and 50. KDE's on Plasma 6.6.4 in a virtual machine, with whole streams to a Linux client and a Mac | Real hardware: VA-API, NVENC. GNOME with real monitors; the wheel under Wayland; wlroots desktops; sharing the clipboard from a KDE host |
@@ -240,12 +240,30 @@ side:
 | The Windows host (the release's build) | `Get-Clipboard`, `Set-Clipboard` and Windows Forms, run in the desktop session | All seven arrived, with UTM's clipboard agent (`vdservice`) stopped. With it running, UTM copies the Mac's clipboard into Windows by itself: of a file, it gave Windows only the file's icon, which took the place of the file Helio had delivered |
 | The Linux host (a debug build with #110 and #111) | `xclip`, on Xvfb | All seven arrived |
 
-Not run for this release: Linux on real hardware (VA-API, a real
-compositor, Wayland's clipboard); sound on the Mac as a client (left
-alone, as above); a Windows client streaming another machine (its virtual machine has no
-video decoder); sound from a Windows host (its virtual machine has no
-sound device); HDR; NVENC or any real GPU; Intel Macs; the figures in
-[benchmarks.md](benchmarks.md), which are Helio 0.10.0's.
+**Real hardware: macOS (M4 Pro, macOS 27.2.1) and Windows 11 Pro (build
+26300.9974, RTX 3070 Ti, SudoVDA, Steam Streaming Speakers).** Both machines
+ran `main` at `ec1c8c7` on 2026-12-08 (signed with the Developer ID on macOS;
+installed with `tools/package-windows.ps1`'s installer on Windows), over 1
+Gbit/s Ethernet:
+
+| Check | How | Result |
+|---|---|---|
+| Ignored hardware tests | `cargo test -p helio-decode -- --ignored` and `HELIO_TEST_DEVELOPER_ID=... cargo test -p helio-update --test fake_release -- --ignored` on macOS; `cargo test -p helio-display -- --ignored --test-threads=1` in Windows' interactive session | All 7 passed: VideoToolbox AV1 8- and 10-bit decode (1), Developer ID update verification (1), and all 5 SudoVDA display tests |
+| Pairing | `helio pair` on the Mac, `helio host pair PIN --permissions all` on Windows | Paired over LAN |
+| Windows host → Mac: HEVC & sound | 2560x1440 at 120 fps, 45 Mbit/s, stereo and 7.1 (`--audio-channels 8`) through Steam Streaming Speakers, `counter` scene | 118–121 fps received/decoded/presented, 0 loss, `host_ms` 3.3–3.4, `decode_ms` 1.72–1.76, `end_to_end_ms` 14.1; CoreAudio played stereo and 7.1 (200 audio packets/s, 1728 kbit/s for 7.1) |
+| Windows host → Mac: H.264, HDR, 4:4:4 | 2560x1440 at 120 fps, `counter` scene, with `--codec h264`, `--hdr` (HEVC Main10 BT.2020 PQ) and `--yuv444` (HEVC 4:4:4) | H.264: 118–120 fps (`decode_ms` 2.6); HDR: 118–121 fps (`decode_ms` 1.8–2.1, BT.2100 PQ layer, 0 loss); 4:4:4: 119–121 fps (`decode_ms` 2.4–2.7, 0 loss) |
+| Windows host → Mac: loss & blackout | `HELIO_TEST_LOSS=5:3` for 18 s and `HELIO_TEST_BLACKOUT=8:3` on NVENC HEVC | Loss: 6 lost frames, 6 recoveries via NVENC reference invalidation (`idr=0` after first), adaptive FEC raised to 35–45% and stopped further frame loss. Blackout: recovered within 1 s |
+| Windows host ↔ Mac: clipboard & control | All 7 clipboard copies (initial, text, file, 8x8 PNG both ways); `DELETE /api/session` (End session); temporary client with `see-only` permissions and mid-stream `view` revocation via `POST /api/clients/permissions` | 7 of 7 clipboard copies arrived; `DELETE /api/session` ended the client cleanly with "The host ended the session."; `see-only` held input back and revoking `view` ended the running stream immediately |
+| Windows client → Mac host: HEVC, H.264 & sound | Real Windows 11 client (RTX 3070 Ti D3D11VA) streaming the real MacBook Pro host (`CGVirtualDisplay` + VideoToolbox) at 1920x1080@60 with stereo audio | D3D11VA decoded HEVC and H.264 at 0.16–0.21 ms (`end_to_end_ms` 11–14 ms, 0 loss); WASAPI played stereo audio |
+| Windows client → Mac host: input | `HELIO_TEST_INPUT`: click in a TextEdit window on the Mac, type `"Hé from Windows!"`, Enter, keys `a` and `b` | TextEdit received `"Hé from Windows!"` and `"ab"` on the next line |
+| Windows client → Mac host: loss & blackout | `HELIO_TEST_LOSS=5:3` for 16 s; `HELIO_TEST_BLACKOUT=5:3` and `8:3` with `HELIO_TEST_SNAPSHOT` | Loss: 4 lost frames, 4 recoveries, adaptive FEC 35–40%. Blackout: Mac host sent a keyframe (`idr=1 rfi=0`), D3D11VA recovered within 1 s, and the post-recovery 2560x1440 snapshot saved cleanly |
+| Windows client ↔ Mac host: clipboard & permissions | All 7 clipboard copies (initial, text, file, 8x8 PNG both ways); `see-only` permissions on the Mac host | 7 of 7 clipboard copies arrived; `see-only` notified the client and blocked input |
+| Benchmarks | Full 0.11.0 suite ([benchmarks.md](benchmarks.md)) | Click to frame, unrecorded and recorded frames shown, load, demanding game, starts, bad links, host at rest and Criterion micro-benchmarks updated to `ec1c8c7` |
+
+Not run for this release: Linux on real hardware (VA-API, NVENC, a real
+compositor, Wayland's clipboard); controllers from a Windows client
+streaming another machine; Intel Macs; a 59.94 Hz display; signed-to-signed
+Windows updates with UAC's prompt.
 
 ## Not audited
 

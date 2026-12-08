@@ -462,8 +462,10 @@ paired.
 Building it needs an FFmpeg 8 shared build and LLVM (for the FFmpeg
 bindings): see [../install.md](../install.md#helio-on-windows).
 
-Not verified yet: keyboard, mouse and controllers streaming another machine
-(tests so far streamed the same PC, which feeds input back into itself),
+Not verified yet: controllers streaming another machine (keyboard, mouse,
+D3D11VA HEVC/H.264 decode, WASAPI audio, clipboard and blackout recovery
+were verified streaming a real macOS host on 2026-12-08; see
+[verification.md](../verification.md#the-releases-own-checks)),
 on-glass timing on a real monitor, and how far a touchpad on this client
 scrolls a host. Of signing: Helio's own update from one signed version to the
 next, on a real PC, with hosting on and on a PC that does not host; UAC's

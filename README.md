@@ -26,10 +26,11 @@ switch, off until you turn it on) it lets them play this one, through
   HDR and YUV 4:4:4, loss repaired by reference invalidation, frame pacing
   at the client display's exact rate, stereo to 7.1 sound, controllers with
   rumble. At 2560x1440 and 120 fps on the same two computers at equal wire
-  rate, Helio matches or beats Moonlight on click latency while using 38%
-  less client CPU (24% vs 39% of a core) and less than half the memory
-  (98 vs 224–226 MB), starting a stream in ~1.1 s (0.4 s returning) against
-  Moonlight's 2.8–4.3 s ([benchmarks](docs/benchmarks.md)).
+  rate, Helio beats Moonlight on click latency (21.2 vs 25.0–29.8 ms) while
+  using 35–36% less client CPU (24.7% vs 38.0–38.7% of a core; 58% less
+  unrecorded) and less than half the memory (102 vs 226–227 MB), starting a
+  stream in ~1.0–1.2 s (0.34 s returning) against Moonlight's 2.8–4.3 s
+  ([benchmarks](docs/benchmarks.md)).
 - **Post-quantum**: every packet travels in pq-boringtun (WireGuard with
   ML-KEM-768), and pairing is a hybrid SPAKE2 + ML-KEM PIN exchange.
 - **A virtual display at the client's exact resolution** on Windows, macOS and
