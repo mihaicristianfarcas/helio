@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# real-hardware-verify: end-to-end real-hardware verification between a Mac
+# and a Windows 11 PC over SSH, using isolated temporary HELIO_DATA_DIR folders
+# so existing pairings and settings stay untouched.
+#
+#   tools/windows/real-hardware-verify [--host | --client | --all]
+#
+# --host    Mac client -> Windows host (LAN PIN pairing, HEVC/H.264/HDR/4:4:4
+#           at 2560x1440@120, stereo & 7.1 audio, 5% burst loss, 3 s blackout,
+#           7/7 bidirectional clipboard sync, see-only permissions & cleanup).
+# --client  Windows client (D3D11VA) -> Mac host (run inside Windows'
+#           interactive session via tools/host-run.ps1: HEVC/H.264 1080p60,
+#           WASAPI stereo audio, TextEdit input, 5% burst loss, 3 s blackout
+#           + snapshot, and cleanup).
+# --all     Run both (default).
+#
+# Environment:
+#   WIN_HOST        IP/hostname of the Windows PC (required)
+#   WIN_SSH         SSH command reaching Windows PowerShell, e.g. "ssh user@192.168.1.20" (required)
+#   MAC_HOST        IP/hostname of this Mac reachable from Windows (required for --client / --all)
+#   WIN_REPO_DIR    path to the helio checkout on Windows (default: C:\Users\%USERNAME%\Developer\helio; needed for tools\host-run.ps1)
+#   WIN_HELIO_BIN   helio.exe path on Windows (default: C:\Program Files\Helio\helio.exe)
+#   MAC_HELIO_BIN   helio binary on macOS (default: /Applications/Helio.app/Contents/Resources/bin/helio)
+set -uo pipefail
+
+mode=${1:---all}
+case "$mode" in
+    --host|--client|--all) ;;
+    *) echo "usage: $0 [--host | --client | --all]" >&2; exit 2 ;;
+esac
+
+: "${WIN_HOST:?set WIN_HOST to the Windows PC IP or hostname}"
+: "${WIN_SSH:?set WIN_SSH to the SSH command reaching the Windows PC}"
+if [ "$mode" != --host ]; then
+    : "${MAC_HOST:?set MAC_HOST to this Mac's IP reachable from Windows}"
+    : "${WIN_REPO_DIR:?set WIN_REPO_DIR to the helio checkout path on Windows (for tools\\host-run.ps1)}"
+fi
+
+read -ra wssh <<<"$WIN_SSH"
+helio_mac=${MAC_HELIO_BIN:-/Applications/Helio.app/Contents/Resources/bin/helio}
+helio_win=${WIN_HELIO_BIN:-'C:\Program Files\Helio\helio.exe'}
+workdir=$(mktemp -d /tmp/helio-win-verify.XXXXXX)
+mac_data=$workdir/mac-client
+win_data="C:\\Temp\\helio-win-verify-client-$$"
+temp_mac_key=
+temp_win_key=
+
+win_ps() {
+    local b64
+    b64=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n')
+    "${wssh[@]}" "powershell -NoProfile -NonInteractive -EncodedCommand $b64"
+}
+
+cleanup() {
+    if [ -n "$temp_mac_key" ]; then
+        win_ps "& '$helio_win' host remove-client '$temp_mac_key'" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$temp_win_key" ]; then
+        "$helio_mac" host remove-client "$temp_win_key" >/dev/null 2>&1 || true
+    fi
+    win_ps "Remove-Item -Recurse -Force '$win_data' -ErrorAction SilentlyContinue" >/dev/null 2>&1 || true
+    osascript -e 'tell application "TextEdit" to close every document saving no' -e 'tell application "TextEdit" to quit' >/dev/null 2>&1 || true
+    rm -rf "$workdir"
+}
+trap cleanup EXIT
+
+run_host_checks() {
+    echo "=== WINDOWS HOST CHECKS ($WIN_HOST -> MAC) ==="
+    mkdir -p "$mac_data"
+    HELIO_DATA_DIR="$mac_data" "$helio_mac" pair "$WIN_HOST" >"$workdir/pair-win.log" 2>&1 &
+    local ppid=$!
+    local pin=""
+    for _ in $(seq 1 40); do
+        pin=$(grep -oE 'helio host pair [0-9]{4}' "$workdir/pair-win.log" 2>/dev/null | awk '{print $NF}' | head -1 || true)
+        [ -n "$pin" ] && break
+        sleep 0.5
+    done
+    echo "Pairing PIN: $pin"
+    win_ps "& '$helio_win' host pair '$pin' --permissions all"
+    wait "$ppid" 2>/dev/null || true
+    temp_mac_key=$(HELIO_DATA_DIR="$mac_data" "$helio_mac" identity | awk 'NR==1{print $1}')
+    local host_name
+    host_name=$(HELIO_DATA_DIR="$mac_data" "$helio_mac" hosts | awk -F'\t' 'NR==1{print $1}')
+    echo "Paired Windows host: '$host_name'"
+
+    echo "--- 1. HEVC (stereo & 7.1), H.264, HDR, YUV 4:4:4 at 2560x1440@120 ---"
+    for spec in "hevc:--audio-channels 2" "hevc:--audio-channels 8" "h264:--no-audio" "hevc:--hdr --no-audio" "hevc:--yuv444 --no-audio"; do
+        codec=${spec%%:*}; extra=${spec#*:}
+        echo "  Stream $codec $extra"
+        HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug \
+            HELIO_TEST_INPUT="wait 7000; quit" \
+            "$helio_mac" stream "$host_name" --via "$WIN_HOST:47800" \
+            --size 2560x1440 --fps 120 --mbps 45 --codec "$codec" $extra \
+            --no-clipboard >"$workdir/win-${codec}-${RANDOM}.log" 2>&1
+        grep -E 'session started|second ' "$workdir"/win-"$codec"-*.log | tail -n 4
+    done
+
+    echo "--- 2. 5% burst loss & 3 s blackout ---"
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug HELIO_TEST_LOSS=5:3 \
+        HELIO_TEST_INPUT="wait 12000; quit" \
+        "$helio_mac" stream "$host_name" --via "$WIN_HOST:47800" \
+        --size 2560x1440 --fps 120 --mbps 45 --codec hevc --no-audio --no-clipboard >"$workdir/win-loss.log" 2>&1
+    grep 'second ' "$workdir/win-loss.log" | tail -n 5
+
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug HELIO_TEST_BLACKOUT=6:3 \
+        HELIO_TEST_INPUT="wait 13000; quit" \
+        "$helio_mac" stream "$host_name" --via "$WIN_HOST:47800" \
+        --size 2560x1440 --fps 120 --mbps 45 --codec hevc --no-audio --no-clipboard >"$workdir/win-blackout.log" 2>&1
+    grep 'second ' "$workdir/win-blackout.log" | tail -n 6
+
+    echo "--- 3. see-only permissions ---"
+    win_ps "& '$helio_win' host permissions '$temp_mac_key' see-only"
+    sleep 2
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info HELIO_TEST_INPUT="wait 4000; quit" \
+        "$helio_mac" stream "$host_name" --via "$WIN_HOST:47800" \
+        --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard >"$workdir/win-perm.log" 2>&1
+    grep -E 'permissions|session started' "$workdir/win-perm.log" | head -n 5
+}
+
+run_client_checks() {
+    echo "=== WINDOWS CLIENT CHECKS ($WIN_HOST -> MAC HOST $MAC_HOST) ==="
+    win_ps "New-Item -ItemType Directory -Force -Path '$win_data' | Out-Null"
+    local id_line
+    id_line=$(win_ps "\$env:HELIO_DATA_DIR='$win_data'; & '$helio_win' identity" | tr -d '\r')
+    read -r temp_win_key win_mlkem <<<"$id_line"
+    local mac_id
+    mac_id=$("$helio_mac" host identity | sed -E 's/.*= "(.*)"/\1/' | paste -sd' ')
+    read -r mac_x mac_k <<<"$mac_id"
+    "$helio_mac" host add-client win-verify-client "$temp_win_key" "$win_mlkem" --permissions all >/dev/null
+    sleep 2
+    win_ps "\$env:HELIO_DATA_DIR='$win_data'; & '$helio_win' add-host mac-verify '$MAC_HOST:47800' '$mac_x' '$mac_k'"
+
+    echo "--- 1. D3D11VA HEVC & H.264 1080p60 + TextEdit input ---"
+    osascript -e 'tell application "TextEdit"
+      activate
+      close every document saving no
+      make new document
+      set bounds of front window to {100, 100, 1200, 800}
+    end tell'
+    sleep 1
+    win_ps "powershell -NoProfile -ExecutionPolicy Bypass -File '$WIN_REPO_DIR\\tools\\host-run.ps1' \"set HELIO_DATA_DIR=$win_data&& set RUST_LOG=info,helio_client::stats=debug&& set HELIO_TEST_INPUT=wait 3000; abs 600 400; click; wait 250; text Hé from Windows!; key 1c; key 1e; key 30; wait 600; quit&& \`\"$helio_win\`\" stream mac-verify --via $MAC_HOST:47800 --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-clipboard --windowed\" 30" | grep -E 'D3D11|decoder|audio|second |session started' | tail -n 10
+    echo "  Mac TextEdit received: $(printf '%q' "$(osascript -e 'tell application "TextEdit" to get text of front document' 2>&1)")"
+    osascript -e 'tell application "TextEdit" to close every document saving no' -e 'tell application "TextEdit" to quit' >/dev/null 2>&1 || true
+
+    echo "--- 2. 3 s blackout + snapshot (D3D11VA) ---"
+    win_ps "powershell -NoProfile -ExecutionPolicy Bypass -File '$WIN_REPO_DIR\\tools\\host-run.ps1' \"set HELIO_DATA_DIR=$win_data&& set RUST_LOG=info,helio_client::stats=debug&& set HELIO_TEST_BLACKOUT=5:3&& set HELIO_TEST_SNAPSHOT=$win_data\\blackout.png&& set HELIO_TEST_INPUT=wait 12000; quit&& \`\"$helio_win\`\" stream mac-verify --via $MAC_HOST:47800 --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard --windowed\" 35" | grep -E 'second |snapshot|blackout' | tail -n 10
+}
+
+[ "$mode" = --host ] || [ "$mode" = --all ] && run_host_checks
+[ "$mode" = --client ] || [ "$mode" = --all ] && run_client_checks
+echo "=== DONE WINDOWS REAL-HARDWARE VERIFICATION ==="

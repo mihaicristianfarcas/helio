@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# series-linux-mac: full Helio-only Linux host benchmark suite from a Mac
+# client (Series A, game clicks F, unrecorded, starts and idle), using
+# tools/bench/run-linux-mac and analyzing the runs with tools/bench/analyze.
+#
+#   tools/bench/series-linux-mac OUTROOT
+#
+# Environment:
+#   BENCH_HOST, BENCH_SSH, BENCH_IFACE   passed to run-linux-mac (required)
+#   HELIO_HOST_NAME, BENCH_SCENE_BIN, BENCH_HELIO, HELIO_DATA_DIR   optional
+#   BENCH_REPS            repetitions for A and F (default: 3)
+#   BENCH_UNREC_REPS      repetitions for unrecorded (default: 2)
+#   BENCH_STARTS          start timings at 2560x1440@60 (default: 5)
+#   BENCH_IDLE_SECONDS    idle host measurement duration (default: 300)
+#   BENCH_WIFI_IFACE      if set (e.g. en0), turn Mac Wi-Fi off during runs and back on at exit
+#   BENCH_PAUSE_MAC_HOST  if 1, pause Mac's Helio Host during runs and re-enable it at exit
+#   BENCH_RESTART_HOST    if 1 (default), restart helio-host on Linux before Series A
+set -uo pipefail
+
+if [ $# -lt 1 ]; then
+    echo "usage: $0 OUTROOT" >&2
+    exit 2
+fi
+
+: "${BENCH_HOST:?set BENCH_HOST to the Linux host IP or hostname}"
+: "${BENCH_SSH:?set BENCH_SSH to the SSH command reaching the Linux host}"
+: "${BENCH_IFACE:?set BENCH_IFACE to the Mac network interface reaching the host}"
+
+out=$1
+here=$(cd "$(dirname "$0")" && pwd)
+helio=${BENCH_HELIO:-/Applications/Helio.app/Contents/Resources/bin/helio}
+read -ra ssh <<<"$BENCH_SSH"
+reps=${BENCH_REPS:-3}
+unrec_reps=${BENCH_UNREC_REPS:-2}
+starts_n=${BENCH_STARTS:-5}
+idle_secs=${BENCH_IDLE_SECONDS:-300}
+wifi_iface=${BENCH_WIFI_IFACE:-}
+pause_mac_host=${BENCH_PAUSE_MAC_HOST:-0}
+restart_host=${BENCH_RESTART_HOST:-1}
+
+unset RUST_LOG
+mkdir -p "$out/A" "$out/F" "$out/unrecorded" "$out/starts" "$out/idle"
+
+restore_rig() {
+    if [ -n "$wifi_iface" ]; then
+        networksetup -setairportpower "$wifi_iface" on >/dev/null 2>&1 || true
+    fi
+    if [ "$pause_mac_host" = 1 ]; then
+        "$helio" host enable >/dev/null 2>&1 || true
+    fi
+}
+trap restore_rig EXIT
+
+if [ "$pause_mac_host" = 1 ]; then
+    "$helio" host disable >/dev/null 2>&1 || true
+fi
+if [ -n "$wifi_iface" ]; then
+    networksetup -setairportpower "$wifi_iface" off >/dev/null 2>&1 || true
+fi
+if [ "$restart_host" = 1 ]; then
+    "${ssh[@]}" 'export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; systemctl --user restart helio-host; sleep 2; systemctl --user is-active helio-host'
+    sleep 2
+fi
+
+echo "=== 1. Series A (1080p60, 1440p60, 3024x1890@60 x $reps reps) ==="
+for ((rep = 1; rep <= reps; rep++)); do
+    for spec in "1920x1080@60:14000" "2560x1440@60:30000" "3024x1890@60:40000"; do
+        mode=${spec%%:*}; kbps=${spec#*:}
+        tag="r${rep}-helio-${mode/@/-}-${kbps}-vsync-nopacing"
+        echo "--- A/$tag ---"
+        BENCH_CAP=1 BENCH_CLICKS=40 BENCH_SECONDS=20 BENCH_PHASES=flash,counter,noise \
+            "$here/run-linux-mac" "$mode" "$kbps" "$out/A/$tag" vsync nopacing
+        sleep 3
+    done
+done
+
+echo "=== 2. Series F (game clicks: 1080p60, 1440p60 x $reps reps) ==="
+for ((rep = 1; rep <= reps; rep++)); do
+    for spec in "1920x1080@60:14000" "2560x1440@60:30000"; do
+        mode=${spec%%:*}; kbps=${spec#*:}
+        tag="r${rep}-helio-${mode/@/-}-${kbps}-gameclick"
+        echo "--- F/$tag ---"
+        BENCH_CAP=1 BENCH_FLASH_FPS=1 BENCH_CLICKS=40 BENCH_PHASES=flash \
+            "$here/run-linux-mac" "$mode" "$kbps" "$out/F/$tag" vsync nopacing
+        sleep 3
+    done
+done
+
+echo "=== 3. Unrecorded (1080p60, 1440p60 x $unrec_reps reps) ==="
+for ((rep = 1; rep <= unrec_reps; rep++)); do
+    for spec in "1920x1080@60:14000" "2560x1440@60:30000"; do
+        mode=${spec%%:*}; kbps=${spec#*:}
+        tag="r${rep}-helio-${mode/@/-}-${kbps}-unrecorded"
+        echo "--- unrecorded/$tag ---"
+        BENCH_CAP=1 BENCH_SECONDS=20 BENCH_PHASES=unrecorded \
+            "$here/run-linux-mac" "$mode" "$kbps" "$out/unrecorded/$tag" vsync nopacing
+        sleep 3
+    done
+done
+
+echo "=== 4. Starts ($starts_n starts at 2560x1440@60, 5 s gap) ==="
+host_name=${HELIO_HOST_NAME:-$("$helio" hosts | awk -F'\t' 'NR==1{print $1}')}
+echo "n,first_video_s" > "$out/starts/starts.csv"
+for ((i = 1; i <= starts_n; i++)); do
+    log="$out/starts/start-$i.log"
+    t0=$(perl -MTime::HiRes=time -e 'printf "%.3f\n", time')
+    HELIO_TEST_INPUT="wait 3000; quit" "$helio" stream "$host_name" \
+        --via "$BENCH_HOST:47800" --size 2560x1440 --fps 60 --mbps 30 \
+        --codec hevc --audio-channels 2 --no-clipboard >"$log" 2>&1 &
+    spid=$!
+    for _ in $(seq 1 120); do
+        grep -q 'session started' "$log" 2>/dev/null && break
+        sleep 0.05
+    done
+    t1=$(perl -MTime::HiRes=time -e 'printf "%.3f\n", time')
+    dt=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.2f", b-a}')
+    echo "$i,$dt" | tee -a "$out/starts/starts.csv"
+    wait "$spid" 2>/dev/null || true
+    sleep 5
+done
+
+echo "=== 5. Idle Linux host (${idle_secs} s at rest) ==="
+"${ssh[@]}" "python3 - $idle_secs <<'PYEOF'
+import os, sys, time
+dur = float(sys.argv[1])
+clk = os.sysconf(os.sysconf_names['SC_CLK_TCK'])
+pg = os.sysconf('SC_PAGE_SIZE')
+def read_host():
+    for e in os.listdir('/proc'):
+        if not e.isdigit():
+            continue
+        try:
+            if open(f'/proc/{e}/comm').read().strip() != 'helio-host':
+                continue
+            st = open(f'/proc/{e}/stat').read()
+            f = st[st.rfind(')')+2:].split()
+            return int(e), (int(f[11]) + int(f[12])) / clk, int(f[21]) * pg / (1024 * 1024)
+        except OSError:
+            pass
+    return None
+p0 = read_host()
+t0 = time.monotonic()
+time.sleep(dur)
+t1 = time.monotonic()
+p1 = read_host()
+elapsed = t1 - t0
+cpu_pct = 100.0 * (p1[1] - p0[1]) / elapsed if p0 and p1 else float('nan')
+print(f'elapsed_s={elapsed:.2f} cpu_pct={cpu_pct:.3f} rss_start_mb={p0[2]:.1f} rss_end_mb={p1[2]:.1f}')
+PYEOF" | tee "$out/idle/helio-host-idle.txt"
+
+echo "=== Analyze ==="
+"$here/analyze" "$out/A"/* | tee "$out/A.csv"
+"$here/analyze" "$out/F"/* | tee "$out/F.csv"

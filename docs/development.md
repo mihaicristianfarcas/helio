@@ -118,6 +118,12 @@ tools/linux-dev tools/linux/virtual-display-test # GNOME's virtual display, head
 - `tools/linux/agent-desktop` is a small desktop (openbox, a terminal, an
   editor, a calculator, a file manager) with a Linux Helio Host, for AI agents to
   work on; `tools/linux/agent-tests/` has scripted clients for it.
+- `tools/linux/real-hardware-verify [--host | --client | --all]` runs the
+  end-to-end real-hardware checks between a Mac and a Linux desktop (GNOME
+  Wayland) over SSH using isolated temporary `HELIO_DATA_DIR` folders
+  (cleaning up its temporary pairings and files on exit). Set `LINUX_HOST`,
+  `LINUX_SSH` and (for `--client`/`--all`) `MAC_HOST`; pass
+  `LINUX_SOFTWARE_DECODE=1` on Ubuntu 24.04 with `nvidia-vaapi-driver` 0.0.8.
 
 ### A Windows host from a Mac
 
@@ -142,6 +148,11 @@ tools/linux-dev tools/linux/virtual-display-test # GNOME's virtual display, head
 - `tools/set-resolution.ps1` sets the primary display's mode (for
   measurements on a host without a monitor); `tools/rawinput-probe` reports
   what raw input — the API games read — actually received.
+- `tools/windows/real-hardware-verify [--host | --client | --all]` runs the
+  end-to-end real-hardware checks between a Mac and a Windows 11 PC over SSH
+  using isolated temporary `HELIO_DATA_DIR` folders (cleaning up its
+  temporary pairings on exit). Set `WIN_HOST`, `WIN_SSH` and (for
+  `--client`/`--all`) `MAC_HOST` and `WIN_REPO_DIR`.
 
 ### macOS signing
 
@@ -199,9 +210,11 @@ what the figures leave out are in [benchmarks.md](benchmarks.md).
 | `bench-host.ps1` | the host | The host's side of a run, over SSH: which host runs, the scene, the display's mode, Sunshine's and Apollo's LAN encryption, and samples of the GPU, its encoder, power and the host's processes |
 | `probe-mac/main.swift` | the client | `bench-probe`: posts clicks and times each flash, or reads the counter in every frame macOS composites; `film` clicks with nothing recording, lighting the Caps Lock LED with each click, for a camera |
 | `run-mac` | the client | One run: the host, the client full screen, each scene in turn, the client quit as a person would |
+| `run-linux-mac` | the client | The same against a Linux host over SSH (`BENCH_HOST`, `BENCH_SSH`, `BENCH_IFACE`), sampling `/proc` and `nvidia-smi` in `analyze`'s format |
 | `moonlight-quit` | the client | Quits the app a Moonlight host streams with the request Moonlight's own Quit sends, signed with Moonlight's client certificate (copied for it into a folder only you can read, then deleted) |
 | `calibrate` | anywhere | Helio's bitrate setting that puts Moonlight's rate on the wire, for each mode, from a calibration series (`plans/calibrate.txt`) |
 | `series-mac` | the client | A plan's runs, a number of times, each repetition starting one line later |
+| `series-linux-mac` | the client | Helio-only Linux host suite (Series A, game clicks F, unrecorded, starts and idle) built on `run-linux-mac` and analyzed with `analyze` |
 | `local-mac` | the client | The probe against the scene drawn on the client itself, with no stream: what the measurement takes by itself (the scene built on the client too) |
 | `plans/` | | The series behind benchmarks.md, a run per line |
 | `starts-mac`, `soak-mac` | the client | Starts and ends a stream N times; one stream for N minutes, read every minute |

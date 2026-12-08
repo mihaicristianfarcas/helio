@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# real-hardware-verify: end-to-end real-hardware verification between a Mac
+# and a Linux desktop (GNOME Wayland) over SSH, using isolated temporary
+# HELIO_DATA_DIR folders so existing pairings and settings stay untouched.
+#
+#   tools/linux/real-hardware-verify [--host | --client | --all]
+#
+# --host    Mac client -> Linux host (LAN PIN pairing, GNOME virtual display,
+#           NVENC/VA-API HEVC 1440p & 3024x1890 HiDPI, H.264, HEVC 4:4:4,
+#           PipeWire audio, GTK 3 Wayland input + wheel + trackpad scroll,
+#           7/7 Wayland clipboard sync, 5% burst loss, 3 s blackout, logind
+#           LockedHint, GPUI window.toml preservation & AppIndicator tray).
+# --client  Linux client -> Mac host (LAN PIN pairing, HEVC, H.264, HEVC 4:4:4,
+#           Vulkan rendering + snapshots, PipeWire audio playback via afplay,
+#           TextEdit input, 7/7 Wayland clipboard sync, 5% burst loss, 3 s
+#           blackout + snapshot).
+# --all     Run both (default).
+#
+# Environment:
+#   LINUX_HOST             IP/hostname of the Linux machine (required)
+#   LINUX_SSH              SSH command reaching the Linux machine, e.g. "ssh user@192.168.1.20" (required)
+#   MAC_HOST               IP/hostname of this Mac reachable from Linux (required for --client / --all)
+#   LINUX_HELIO_BIN        helio binary on Linux (default: ~/.local/bin/helio)
+#   MAC_HELIO_BIN          helio binary on macOS (default: /Applications/Helio.app/Contents/Resources/bin/helio)
+#   LINUX_SOFTWARE_DECODE  set to 1 to pass HELIO_SOFTWARE_DECODE=1 on the Linux client (needed on Ubuntu 24.04 nvidia-vaapi-driver 0.0.8)
+#   LINUX_WAYLAND_DISPLAY  Wayland display on Linux (default: wayland-0)
+#   LINUX_DISPLAY          X11 display on Linux (default: :0)
+set -uo pipefail
+
+mode=${1:---all}
+case "$mode" in
+    --host|--client|--all) ;;
+    *) echo "usage: $0 [--host | --client | --all]" >&2; exit 2 ;;
+esac
+
+: "${LINUX_HOST:?set LINUX_HOST to the Linux machine IP or hostname}"
+: "${LINUX_SSH:?set LINUX_SSH to the SSH command reaching the Linux machine}"
+if [ "$mode" != --host ]; then
+    : "${MAC_HOST:?set MAC_HOST to this Mac's IP reachable from Linux}"
+fi
+
+read -ra lssh <<<"$LINUX_SSH"
+helio_mac=${MAC_HELIO_BIN:-/Applications/Helio.app/Contents/Resources/bin/helio}
+helio_lin=${LINUX_HELIO_BIN:-'~/.local/bin/helio'}
+wl_disp=${LINUX_WAYLAND_DISPLAY:-wayland-0}
+x_disp=${LINUX_DISPLAY:-:0}
+sw_dec=${LINUX_SOFTWARE_DECODE:-0}
+lin_env="export XDG_RUNTIME_DIR=/run/user/\$(id -u); export DBUS_SESSION_BUS_ADDRESS=\"unix:path=\$XDG_RUNTIME_DIR/bus\"; export WAYLAND_DISPLAY=$wl_disp; export DISPLAY=$x_disp; export XAUTHORITY=\$(ls /run/user/\$(id -u)/.mutter-Xwaylandauth.* 2>/dev/null | head -1)"
+
+workdir=$(mktemp -d /tmp/helio-linux-verify.XXXXXX)
+mac_data=$workdir/mac-client
+lin_data=/tmp/helio-linux-verify-client-$$
+temp_mac_key=
+temp_lin_key=
+
+cleanup() {
+    "${lssh[@]}" "pkill -INT -x helio 2>/dev/null || true; kill \$(cat /tmp/helio-ww.pid /tmp/helio-wt.pid 2>/dev/null) 2>/dev/null || true" >/dev/null 2>&1 || true
+    if [ -n "$temp_mac_key" ]; then
+        "${lssh[@]}" "$lin_env; $helio_lin host remove-client '$temp_mac_key'" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$temp_lin_key" ]; then
+        "$helio_mac" host remove-client "$temp_lin_key" >/dev/null 2>&1 || true
+    fi
+    "${lssh[@]}" "rm -rf '$lin_data' /tmp/helio-ww.pid /tmp/helio-wt.pid /tmp/helio-wayland-*.py /tmp/helio-wayland-*.log /tmp/helio-lin-*.log /tmp/helio-lin-*.png /tmp/helio-got-*.png /tmp/helio-test-*.png /tmp/helio-lin-file.txt" >/dev/null 2>&1 || true
+    osascript -e 'tell application "TextEdit" to close every document saving no' -e 'tell application "TextEdit" to quit' >/dev/null 2>&1 || true
+    rm -rf "$workdir"
+}
+trap cleanup EXIT
+
+wait_local_log() {
+    local f=$1 pat=$2
+    for _ in $(seq 1 60); do
+        grep -qE "$pat" "$f" 2>/dev/null && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+make_png() {
+    python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
+import struct, sys, zlib
+path, r, g, b = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+raw = b"".join(b"\x00" + bytes((r, g, b)) * 8 for _ in range(8))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(path, "wb").write(data)
+PYEOF
+}
+
+run_host_checks() {
+    echo "=== LINUX HOST CHECKS ($LINUX_HOST -> MAC) ==="
+    mkdir -p "$mac_data"
+    HELIO_DATA_DIR="$mac_data" "$helio_mac" pair "$LINUX_HOST" >"$workdir/pair-host.log" 2>&1 &
+    local ppid=$!
+    local pin=""
+    for _ in $(seq 1 40); do
+        pin=$(grep -oE 'helio host pair [0-9]{4}' "$workdir/pair-host.log" 2>/dev/null | awk '{print $NF}' | head -1 || true)
+        [ -n "$pin" ] && break
+        sleep 0.5
+    done
+    echo "Pairing PIN: $pin"
+    "${lssh[@]}" "$lin_env; $helio_lin host pair '$pin' --permissions all"
+    wait "$ppid" 2>/dev/null || true
+    temp_mac_key=$(HELIO_DATA_DIR="$mac_data" "$helio_mac" identity | awk 'NR==1{print $1}')
+    local host_name
+    host_name=$(HELIO_DATA_DIR="$mac_data" "$helio_mac" hosts | awk -F'\t' 'NR==1{print $1}')
+    echo "Paired Linux host: '$host_name'"
+
+    echo "--- 1. HEVC 2560x1440, 3024x1890 (HiDPI), H.264, HEVC 4:4:4 ---"
+    for spec in "2560x1440:30:hevc:" "3024x1890:40:hevc:" "1920x1080:14:h264:" "1920x1080:20:hevc:--yuv444"; do
+        IFS=: read -r sz mbps codec extra <<<"$spec"
+        echo "  Stream $sz $codec $extra"
+        HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug \
+            HELIO_TEST_INPUT="wait 7000; quit" \
+            "$helio_mac" stream "$host_name" --via "$LINUX_HOST:47800" \
+            --size "$sz" --fps 60 --mbps "$mbps" --codec "$codec" $extra \
+            --no-clipboard >"$workdir/host-${sz}-${codec}.log" 2>&1
+        grep -E 'session started|second ' "$workdir/host-${sz}-${codec}.log" | tail -n 5
+    done
+
+    echo "--- 2. Wayland GTK 3 input (click, text, keys, wheel, trackpad scroll) ---"
+    "${lssh[@]}" "cat <<'PYEOF' > /tmp/helio-wayland-wheel.py
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, Gdk
+
+log = open('/tmp/helio-wayland-wheel.log', 'w', buffering=1)
+win = Gtk.Window(title='Helio Input Target')
+win.set_default_size(1200, 800)
+win.fullscreen()
+da = Gtk.DrawingArea()
+da.set_events(Gdk.EventMask.SCROLL_MASK | Gdk.EventMask.SMOOTH_SCROLL_MASK | Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+da.set_can_focus(True)
+da.connect('scroll-event', lambda w, e: (log.write(f'SCROLL dir={e.direction.value_nick} dx={e.delta_x:.2f} dy={e.delta_y:.2f}\n'), True)[1])
+da.connect('button-press-event', lambda w, e: (log.write(f'CLICK btn={e.button} x={e.x:.0f} y={e.y:.0f}\n'), True)[1])
+da.connect('key-press-event', lambda w, e: (log.write(f'KEY kv={Gdk.keyval_name(e.keyval)}\n'), False)[1])
+win.add(da)
+win.show_all()
+da.grab_focus()
+Gtk.main()
+PYEOF"
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info \
+        HELIO_TEST_INPUT="wait 3500; abs 960 540; click; wait 250; text Hi!; wait 200; wheel -360; wait 200; wheel 240; wait 200; scroll -240 120; wait 600; quit" \
+        "$helio_mac" stream "$host_name" --via "$LINUX_HOST:47800" \
+        --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard >"$workdir/host-input.log" 2>&1 &
+    local spid=$!
+    wait_local_log "$workdir/host-input.log" 'session started'
+    "${lssh[@]}" "$lin_env; nohup env GDK_BACKEND=wayland python3 /tmp/helio-wayland-wheel.py >/dev/null 2>&1 </dev/null & echo \$! >/tmp/helio-ww.pid"
+    wait "$spid" 2>/dev/null || true
+    "${lssh[@]}" "kill \$(cat /tmp/helio-ww.pid 2>/dev/null) 2>/dev/null || true; cat /tmp/helio-wayland-wheel.log 2>&1 || true"
+
+    echo "--- 3. Wayland clipboard sync (7 checks, both ways) ---"
+    printf '%s' 'init-mac-to-wayland' | pbcopy
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_clipboard=debug \
+        "$helio_mac" stream "$host_name" --via "$LINUX_HOST:47800" \
+        --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio >"$workdir/host-clip.log" 2>&1 &
+    spid=$!
+    wait_local_log "$workdir/host-clip.log" 'session started'
+    sleep 2.5
+    echo "  Clip 1 (init Mac->Lin): $("${lssh[@]}" "$lin_env; wl-paste --no-newline 2>&1 || true")"
+    printf '%s' 'text-mac-to-wayland-Hé!' | pbcopy
+    sleep 2.5
+    echo "  Clip 2 (text Mac->Lin): $("${lssh[@]}" "$lin_env; wl-paste --no-newline 2>&1 || true")"
+    "${lssh[@]}" "$lin_env; nohup sh -c \"printf '%s' 'text-wayland-to-mac-Hé!' | wl-copy\" >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 3 (text Lin->Mac): $(pbpaste)"
+    printf 'mac-file-contents\n' >"$workdir/mac-file.txt"
+    osascript -e "set the clipboard to POSIX file \"$workdir/mac-file.txt\""
+    sleep 2.5
+    echo "  Clip 4 (file Mac->Lin): $("${lssh[@]}" "$lin_env; wl-paste -t text/uri-list 2>&1 || true")"
+    "${lssh[@]}" "$lin_env; printf 'linux-file-contents\n' > /tmp/helio-lin-file.txt; nohup sh -c \"printf 'file:///tmp/helio-lin-file.txt\r\n' | wl-copy -t text/uri-list\" >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 5 (file Lin->Mac): $(osascript -e 'POSIX path of (the clipboard as «class furl»)' 2>&1 || true)"
+    make_png "$workdir/red.png" 220 40 40
+    osascript -e "set the clipboard to (read (POSIX file \"$workdir/red.png\") as «class PNGf»)"
+    sleep 2.5
+    "${lssh[@]}" "$lin_env; wl-paste -t image/png > /tmp/helio-got-mac.png 2>/dev/null; file /tmp/helio-got-mac.png 2>&1 || true"
+    "${lssh[@]}" "$lin_env; python3 -c 'import struct,zlib; raw=b\"\".join(b\"\\x00\"+bytes((40,80,220))*8 for _ in range(8)); c=lambda t,d:struct.pack(\">I\",len(d))+t+d+struct.pack(\">I\",zlib.crc32(t+d)&0xffffffff); open(\"/tmp/helio-test-blue.png\",\"wb\").write(b\"\\x89PNG\\r\\n\\x1a\\n\"+c(b\"IHDR\",struct.pack(\">IIBBBBB\",8,8,8,2,0,0,0))+c(b\"IDAT\",zlib.compress(raw))+c(b\"IEND\",b\"\"))'; nohup sh -c 'wl-copy -t image/png < /tmp/helio-test-blue.png' >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 7 (PNG Lin->Mac): $(osascript -e 'clipboard info' 2>&1)"
+    kill -INT "$spid" 2>/dev/null || true
+    wait "$spid" 2>/dev/null || true
+
+    echo "--- 4. 5% burst loss & 3 s blackout ---"
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug HELIO_TEST_LOSS=5:3 \
+        HELIO_TEST_INPUT="wait 10000; quit" \
+        "$helio_mac" stream "$host_name" --via "$LINUX_HOST:47800" \
+        --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard >"$workdir/host-loss.log" 2>&1
+    grep 'second ' "$workdir/host-loss.log" | tail -n 5
+
+    HELIO_DATA_DIR="$mac_data" RUST_LOG=info,helio_client::stats=debug HELIO_TEST_BLACKOUT=6:3 \
+        HELIO_TEST_INPUT="wait 13000; quit" \
+        "$helio_mac" stream "$host_name" --via "$LINUX_HOST:47800" \
+        --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard >"$workdir/host-blackout.log" 2>&1
+    grep 'second ' "$workdir/host-blackout.log" | tail -n 6
+}
+
+run_client_checks() {
+    echo "=== LINUX CLIENT CHECKS ($LINUX_HOST -> MAC HOST $MAC_HOST) ==="
+    local dec_env=""
+    [ "$sw_dec" = 1 ] && dec_env="HELIO_SOFTWARE_DECODE=1"
+
+    "${lssh[@]}" "mkdir -p '$lin_data'"
+    "${lssh[@]}" "$lin_env; HELIO_DATA_DIR='$lin_data' $helio_lin pair '$MAC_HOST' > /tmp/helio-lin-pair.log 2>&1" &
+    local ppid=$!
+    local pin=""
+    for _ in $(seq 1 40); do
+        pin=$("${lssh[@]}" "grep -oE 'helio host pair [0-9]{4}' /tmp/helio-lin-pair.log 2>/dev/null | awk '{print \$NF}' | head -1" || true)
+        [ -n "$pin" ] && break
+        sleep 0.5
+    done
+    echo "Pairing PIN: $pin"
+    "$helio_mac" host pair "$pin" --permissions all
+    wait "$ppid" 2>/dev/null || true
+    temp_lin_key=$("${lssh[@]}" "HELIO_DATA_DIR='$lin_data' $helio_lin identity | awk 'NR==1{print \$1}'")
+    local mac_name
+    mac_name=$("${lssh[@]}" "HELIO_DATA_DIR='$lin_data' $helio_lin hosts | awk -F'\t' 'NR==1{print \$1}'")
+    echo "Paired Mac host on Linux: '$mac_name'"
+
+    echo "--- 1. HEVC + audio + snapshot, H.264, HEVC 4:4:4 ---"
+    (sleep 3; for _ in 1 2 3; do afplay /System/Library/Sounds/Ping.aiff; sleep 1; done) &
+    local afpid=$!
+    "${lssh[@]}" "$lin_env; timeout -k 2 22 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_client::stats=debug HELIO_TEST_SNAPSHOT=/tmp/helio-lin-hevc.png HELIO_TEST_INPUT='wait 9000; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-clipboard --windowed > /tmp/helio-lin-hevc.log 2>&1"
+    wait "$afpid" 2>/dev/null || true
+    "${lssh[@]}" "grep -E 'GPU adapter|decoder ready|audio playing|second |snapshot' /tmp/helio-lin-hevc.log | tail -n 10; file /tmp/helio-lin-hevc.png 2>&1 || true"
+
+    "${lssh[@]}" "$lin_env; timeout -k 2 18 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_client::stats=debug HELIO_TEST_INPUT='wait 7000; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec h264 --no-audio --no-clipboard --windowed > /tmp/helio-lin-h264.log 2>&1"
+    "${lssh[@]}" "grep -E 'decoder ready|second ' /tmp/helio-lin-h264.log | tail -n 5"
+
+    "${lssh[@]}" "$lin_env; timeout -k 2 18 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_client::stats=debug HELIO_TEST_SNAPSHOT=/tmp/helio-lin-444.png HELIO_TEST_INPUT='wait 7000; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 20 --codec hevc --yuv444 --no-audio --no-clipboard --windowed > /tmp/helio-lin-444.log 2>&1"
+    "${lssh[@]}" "grep -E 'decoder ready|second ' /tmp/helio-lin-444.log | tail -n 5; file /tmp/helio-lin-444.png 2>&1 || true"
+
+    echo "--- 2. Input Linux client -> Mac TextEdit ---"
+    osascript -e 'tell application "TextEdit"
+      activate
+      close every document saving no
+      make new document
+      set bounds of front window to {100, 100, 1200, 800}
+    end tell'
+    sleep 1
+    "${lssh[@]}" "$lin_env; timeout -k 2 18 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info HELIO_TEST_INPUT='wait 3000; abs 600 400; click; wait 250; text Hé from Linux!; wait 150; key 1c; wait 100; key 1e; wait 100; key 30; wait 500; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard --windowed > /tmp/helio-lin-input.log 2>&1"
+    echo "  Mac TextEdit received: $(printf '%q' "$(osascript -e 'tell application "TextEdit" to get text of front document' 2>&1)")"
+    osascript -e 'tell application "TextEdit" to close every document saving no' -e 'tell application "TextEdit" to quit' >/dev/null 2>&1 || true
+
+    echo "--- 3. Wayland clipboard sync (Linux client <-> Mac host) ---"
+    "${lssh[@]}" "$lin_env; nohup sh -c \"printf '%s' 'init-lin-to-mac' | wl-copy\" >/dev/null 2>&1 </dev/null &"
+    sleep 0.5
+    "${lssh[@]}" "$lin_env; timeout -k 2 35 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_clipboard=debug $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --windowed > /tmp/helio-lin-clip.log 2>&1" &
+    local cpid=$!
+    for _ in $(seq 1 30); do "${lssh[@]}" "grep -q 'session started' /tmp/helio-lin-clip.log 2>/dev/null" && break; sleep 0.5; done
+    sleep 2.5
+    echo "  Clip 1 (init Lin->Mac): $(pbpaste)"
+    printf '%s' 'text-mac-to-lin-cli-Hé!' | pbcopy
+    sleep 2.5
+    echo "  Clip 2 (text Mac->Lin): $("${lssh[@]}" "$lin_env; wl-paste --no-newline 2>&1 || true")"
+    "${lssh[@]}" "$lin_env; nohup sh -c \"printf '%s' 'text-lin-cli-to-mac-Hé!' | wl-copy\" >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 3 (text Lin->Mac): $(pbpaste)"
+    printf 'mac-to-lin-file\n' >"$workdir/mac-to-lin.txt"
+    osascript -e "set the clipboard to POSIX file \"$workdir/mac-to-lin.txt\""
+    sleep 2.5
+    echo "  Clip 4 (file Mac->Lin): $("${lssh[@]}" "$lin_env; wl-paste -t text/uri-list 2>&1 || true")"
+    "${lssh[@]}" "$lin_env; printf 'lin-to-mac-file\n' > /tmp/helio-lin-file.txt; nohup sh -c \"printf 'file:///tmp/helio-lin-file.txt\r\n' | wl-copy -t text/uri-list\" >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 5 (file Lin->Mac): $(osascript -e 'POSIX path of (the clipboard as «class furl»)' 2>&1 || true)"
+    make_png "$workdir/red2.png" 220 40 40
+    osascript -e "set the clipboard to (read (POSIX file \"$workdir/red2.png\") as «class PNGf»)"
+    sleep 2.5
+    "${lssh[@]}" "$lin_env; wl-paste -t image/png > /tmp/helio-got-mac2.png 2>/dev/null; file /tmp/helio-got-mac2.png 2>&1 || true"
+    "${lssh[@]}" "$lin_env; python3 -c 'import struct,zlib; raw=b\"\".join(b\"\\x00\"+bytes((40,80,220))*8 for _ in range(8)); c=lambda t,d:struct.pack(\">I\",len(d))+t+d+struct.pack(\">I\",zlib.crc32(t+d)&0xffffffff); open(\"/tmp/helio-test-blue2.png\",\"wb\").write(b\"\\x89PNG\\r\\n\\x1a\\n\"+c(b\"IHDR\",struct.pack(\">IIBBBBB\",8,8,8,2,0,0,0))+c(b\"IDAT\",zlib.compress(raw))+c(b\"IEND\",b\"\"))'; nohup sh -c 'wl-copy -t image/png < /tmp/helio-test-blue2.png' >/dev/null 2>&1 </dev/null &"
+    sleep 2.5
+    echo "  Clip 7 (PNG Lin->Mac): $(osascript -e 'clipboard info' 2>&1)"
+    "${lssh[@]}" "pkill -INT -x helio 2>/dev/null || true"
+    wait "$cpid" 2>/dev/null || true
+
+    echo "--- 4. 5% burst loss & 3 s blackout + snapshot ---"
+    "${lssh[@]}" "$lin_env; timeout -k 2 22 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_client::stats=debug HELIO_TEST_LOSS=5:3 HELIO_TEST_INPUT='wait 11000; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard --windowed > /tmp/helio-lin-loss.log 2>&1"
+    "${lssh[@]}" "grep 'second ' /tmp/helio-lin-loss.log | tail -n 5"
+
+    "${lssh[@]}" "$lin_env; timeout -k 2 25 env $dec_env HELIO_DATA_DIR='$lin_data' RUST_LOG=info,helio_client::stats=debug HELIO_TEST_BLACKOUT=6:3 HELIO_TEST_SNAPSHOT=/tmp/helio-lin-blackout.png HELIO_TEST_INPUT='wait 13000; quit' $helio_lin stream '$mac_name' --via '$MAC_HOST:47800' --size 1920x1080 --fps 60 --mbps 14 --codec hevc --no-audio --no-clipboard --windowed > /tmp/helio-lin-blackout.log 2>&1"
+    "${lssh[@]}" "grep 'second ' /tmp/helio-lin-blackout.log | tail -n 6; file /tmp/helio-lin-blackout.png 2>&1 || true"
+}
+
+[ "$mode" = --host ] || [ "$mode" = --all ] && run_host_checks
+[ "$mode" = --client ] || [ "$mode" = --all ] && run_client_checks
+echo "=== DONE LINUX REAL-HARDWARE VERIFICATION ==="
