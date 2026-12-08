@@ -18,10 +18,13 @@ line of its standard output. That process is `helio_client::linux`:
   the cursor. A wheel goes in notches. A touchpad goes as the distance it
   moved under Wayland, and as wheel units under X11, where winit gives
   XInput 2's smooth scrolling as parts of a line.
-- **Decode.** FFmpeg, with VA-API where the machine has it, else four slice
-  threads in software. `HELIO_SOFTWARE_DECODE=1` skips VA-API. A 4:4:4
-  stream (**YUV 4:4:4**, which a Linux client asks for when set) decodes in
-  software where VA-API does not take it.
+- **Decode.** FFmpeg, trying CUDA (NVDEC, on NVIDIA) first, then VA-API
+  (Intel, AMD), else four slice threads in software. `HELIO_SOFTWARE_DECODE=1`
+  skips hardware decode. A 4:4:4 stream (**YUV 4:4:4**, which a Linux client
+  asks for when set) decodes in software where the hardware decoder does not
+  take it. Trying CUDA before VA-API avoids Ubuntu 24.04's `nvidia-vaapi-driver`
+  0.0.8, whose default EGL backend deadlocks in `nvSyncSurface` when FFmpeg
+  transfers surfaces to system memory.
 - **Present.** wgpu (Vulkan or GL), drawing the planes (NV12, I420 or I444)
   with the same colour maths as the Windows renderer.
 - **Controllers.** gilrs (evdev), rumble included.
@@ -128,7 +131,7 @@ portal`).
 - **Capture.** MIT-SHM into memory shared with the X server, XDamage to
   know when the screen changed, the pointer drawn in from XFixes
   (`helio-capture/src/x11.rs`; x11rb, no C libraries).
-- **Encode.** FFmpeg, trying VA-API (Intel, AMD), then NVENC, then x264
+- **Encode.** FFmpeg, trying NVENC (NVIDIA), then VA-API (Intel, AMD), then x264
   (H.264 only, in software), then OpenH264 (H.264 at 4:2:0, in software:
   Fedora's FFmpeg has it in place of x264, and Fedora's VA-API encodes no
   H.264; `sudo dnf install openh264` installs Cisco's library it loads),

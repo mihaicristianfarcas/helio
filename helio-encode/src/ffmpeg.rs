@@ -1,5 +1,5 @@
-//! Encoding on Linux: FFmpeg's encoders -- VA-API (Intel, AMD), NVENC
-//! (NVIDIA), else x264 in software, else OpenH264 -- configured for
+//! Encoding on Linux: FFmpeg's encoders -- NVENC (NVIDIA), VA-API (Intel,
+//! AMD), else x264 in software, else OpenH264 -- configured for
 //! streaming the way Sunshine configures them: no B-frames, an endless GOP,
 //! a VBV of about one frame, SPS/PPS with every IDR.
 //!
@@ -354,7 +354,7 @@ pub struct FfmpegEncoder {
 unsafe impl Send for FfmpegEncoder {}
 
 impl FfmpegEncoder {
-    /// The first of VA-API, NVENC and software that opens for `config`.
+    /// The first of NVENC, VA-API and software that opens for `config`.
     pub fn new(config: EncoderConfig) -> Result<FfmpegEncoder, EncodeError> {
         // FFmpeg's own messages: none while backends are tried (the ones
         // missing say so on stderr), then warnings and errors only (not
@@ -367,9 +367,13 @@ impl FfmpegEncoder {
 
     fn first(config: EncoderConfig) -> Result<FfmpegEncoder, EncodeError> {
         let mut last = EncodeError::Unsupported(format!("no {} encoder", config.codec.name()));
+        // Try NVENC before VA-API: on NVIDIA Linux, HEVC and H.264 sessions
+        // open NVENC directly without probing VA-API (which cannot encode
+        // through nvidia-vaapi-driver) on every session start. On Intel and
+        // AMD machines, NVENC fails immediately and falls through to VA-API.
         for backend in [
-            Backend::Vaapi,
             Backend::Nvenc,
+            Backend::Vaapi,
             Backend::Software,
             Backend::OpenH264,
         ] {
