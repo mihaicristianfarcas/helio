@@ -1,6 +1,7 @@
 ---
-//! The bar at the top of every page, held there: the name, the
-//! documentation, the repository with its stars, and the downloads. The
+//! The bar at the top of every page, held there: the name, section links on
+//! the landing page at desktop widths, the documentation, the repository with
+//! its stars, and the downloads. The
 //! build's star count (lib/stars.ts) is in the markup, in a place kept for
 //! it even when the build could not read one, so nothing in the bar moves
 //! when the script refreshes it: at most once an hour per browser, as GitHub
@@ -20,11 +21,28 @@ const home = landing ? '#top' : base;
 const download = landing ? '#install' : `${base}#install`;
 const count = await stars();
 const inDocs = Astro.url.pathname.startsWith(`${base}docs/`);
+const sections = [
+  ['#app', 'Features'],
+  ['#private', 'Privacy'],
+  ['#agents', 'AI agents'],
+  ['#latency', 'Benchmarks'],
+] as const;
 ---
 
 <header class="nav" data-nav>
-  <div class="wrap bar">
+  <div class:list={['wrap', 'bar', landing && 'with-sections']}>
     <a href={home} class="home" aria-label={landing ? 'Helio, top of the page' : 'Helio, home'}><Logo /></a>
+    {
+      landing && (
+        <nav class="sections" aria-label="Sections">
+          {sections.map(([href, label]) => (
+            <a class="link" href={href}>
+              {label}
+            </a>
+          ))}
+        </nav>
+      )
+    }
     <div class="end">
       <a class="link" href={`${base}docs/`} aria-current={inDocs ? 'page' : undefined}>Docs</a>
       <a
@@ -69,6 +87,38 @@ const inDocs = Astro.url.pathname.startsWith(`${base}docs/`);
   .home {
     display: flex;
     flex-shrink: 0;
+  }
+
+  .sections {
+    display: none;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sections .link {
+    white-space: nowrap;
+  }
+
+  /* Centered between the name and the right-hand actions on desktop;
+     hidden below 900 px so tablets and phones keep the four-item bar. */
+  @media (min-width: 900px) {
+    .bar.with-sections {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+    }
+
+    .bar.with-sections .home {
+      justify-self: start;
+    }
+
+    .sections {
+      display: flex;
+      justify-self: center;
+    }
+
+    .bar.with-sections .end {
+      justify-self: end;
+    }
   }
 
   .end {
