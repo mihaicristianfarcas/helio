@@ -34,11 +34,14 @@ The header stays at the top, with a line under it once something has
 scrolled beneath. On refresh, the saved scroll position is restored after
 the component scripts have arranged the downloads and the fonts have settled; the font wait has a 600 ms fallback.
 
-Without JavaScript, every download is shown. With it, the downloads show
-one button, for the system the browser reports, and list the others under
-it. Phones and tablets, where Helio does not run, see no downloads, and a
-Download button says why. Copy controls appear when their handlers are
-ready, and their results are announced to screen readers.
+Without JavaScript, every download is shown and the hero's Download button
+jumps to the install section. With it, the downloads show one button, for
+the system the browser reports, and list the others under it, and the
+hero's Download button starts that download directly whenever that system's
+build is available (falling back to the install section otherwise). Phones
+and tablets, where Helio does not run, see no downloads, and a Download
+button says why. Copy controls appear when their handlers are ready, and
+their results are announced to screen readers.
 
 On a computer's screen each section fits in one screen under the header
 (down to 1440x790): the hero is one screen tall, its pictures fading out at

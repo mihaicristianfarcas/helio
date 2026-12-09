@@ -6,13 +6,14 @@
 //! section (global.css), and its download buttons say why (layouts/Base.astro).
 //! The build writes in the release the downloads are, from latest.json
 //! (lib/release.ts): its version, its sizes and its links, so the card does
-//! not move as the page loads. Script reads latest.json again, and changes the
-//! card only for a newer release.
+//! not move as the page loads. Script reads latest.json again, changes the card
+//! only for a newer release, and keeps the hero's Download button pointed at
+//! the active system's download (falling back to #install when unavailable).
 import Command from './Command.astro';
 import SystemMark from './SystemMark.astro';
 import { REPO, CASK_INSTALL, TAP } from '../lib/repo';
-import { CHECKSUMS, FILES, MANIFEST, type File, type System } from '../lib/downloads';
-import { day, megabytes, release } from '../lib/release';
+import { CHECKSUMS, DEFAULT_FILE, FILES, MANIFEST, type File, type System } from '../lib/downloads';
+import { day, download, release } from '../lib/release';
 
 interface Panel {
   system: System;
@@ -33,7 +34,7 @@ const panels: Panel[] = [
     system: 'macos',
     name: 'macOS',
     needs: 'macOS 26 or later; tested on macOS 26 and 27',
-    file: FILES.macArm,
+    file: DEFAULT_FILE.macos,
     detail: 'Apple silicon',
     steps: [
       'Open the zip and move <strong>Helio</strong> to Applications.',
@@ -45,7 +46,7 @@ const panels: Panel[] = [
     system: 'windows',
     name: 'Windows',
     needs: 'Windows 11, 64-bit',
-    file: FILES.windows,
+    file: DEFAULT_FILE.windows,
     steps: [
       'Open the installer. It installs Helio for you, with no administrator needed.',
       'Allow Helio on private networks when Windows Firewall asks.',
@@ -59,7 +60,7 @@ const panels: Panel[] = [
     system: 'linux',
     name: 'Linux',
     needs: 'Ubuntu 24.04 or a distribution built on it, x86_64; tested on Ubuntu 24.04 (GNOME Wayland, NVIDIA)',
-    file: FILES.linux,
+    file: DEFAULT_FILE.linux,
     steps: [
       'Unpack it and run <code>./install.sh</code> in its folder: Helio goes in <code>~/.local/bin</code> and in your launcher.',
       'Open Helio from your launcher.',
@@ -83,21 +84,8 @@ const steps = [
 const panelId = (system: System) => `download-${system}`;
 const built = await release();
 const commit = built?.commit.slice(0, 7);
-/**
- * A download as the release the page is built with has it: its address with
- * the commit (a browser that kept an earlier build does not hand it back) and
- * its size, or, where the release lacks it, not built yet. Without a release,
- * the fixed address alone, for the script to complete.
- */
-const download = (f: File) => {
-  if (!built) return { href: f.url, size: '', missing: false };
-  const file = built.files[f.id];
-  return file
-    ? { href: `${file.url}?${commit}`, size: megabytes(file.size), missing: false }
-    : { href: undefined, size: 'not built yet', missing: true };
-};
 const missing = (f: File) =>
-  download(f).missing ? { 'data-missing': '', 'aria-disabled': 'true' as const, tabindex: -1 } : {};
+  download(f, built).missing ? { 'data-missing': '', 'aria-disabled': 'true' as const, tabindex: -1 } : {};
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 ---
 
@@ -115,12 +103,12 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
               <h3 id={`${panelId(p.system)}-title`}>Helio for {p.name}</h3>
               <p class="needs">{p.needs}</p>
               <div class="files">
-                <a class="button primary" href={download(p.file).href} data-file={p.file.id} {...missing(p.file)}>
+                <a class="button primary" href={download(p.file, built).href} data-file={p.file.id} {...missing(p.file)}>
                   <SystemMark system={p.system} />
                   Download for {p.name}
                   {p.detail && <span class="detail">{p.detail}</span>}
                   <span class="size num" data-size>
-                    {download(p.file).size}
+                    {download(p.file, built).size}
                   </span>
                 </a>
               </div>
@@ -149,7 +137,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
         {
           list.map((f) => (
             <span data-listed={f.id}>
-              <a href={download(f).href} data-file={f.id} {...missing(f)}>
+              <a href={download(f, built).href} data-file={f.id} {...missing(f)}>
                 {f.label}
               </a>
             </span>
@@ -430,21 +418,31 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 <script>
   // The visitor's system (layouts/Base.astro), chosen for them: its panel
   // and its one button, with the line of other platforms moved up under the
-  // steps. Then latest.json again: the build wrote in the release it read
-  // (data-commit), and only a newer one changes the card, its commit and
-  // date, the sizes and the links. A file it does not list is not built yet.
+  // steps, and the hero's Download button pointed at that same download
+  // whenever it is available. Then latest.json again: the build wrote in the
+  // release it read (data-commit), and only a newer one changes the card,
+  // its commit and date, the sizes and the links. A file it does not list is
+  // not built yet (the hero button then falls back to #install).
   const picker = document.querySelector<HTMLElement>('[data-picker]')!;
+  const hero = document.querySelector<HTMLAnchorElement>('[data-hero-download]');
   const system = document.documentElement.dataset.os;
+  let primary: HTMLAnchorElement | null = null;
+  const syncHero = () => {
+    if (!hero || !primary) return;
+    hero.setAttribute('href', primary.getAttribute('href') ?? '#install');
+  };
   if (system) {
     for (const panel of picker.querySelectorAll<HTMLElement>('.panel')) {
       panel.hidden = panel.dataset.os !== system;
       if (panel.hidden) continue;
-      const shown = panel.querySelector<HTMLElement>('[data-file]')!.dataset.file;
+      primary = panel.querySelector<HTMLAnchorElement>('[data-file]')!;
+      const shown = primary.dataset.file;
       for (const row of picker.querySelectorAll<HTMLElement>('[data-listed]')) {
         row.hidden = row.dataset.listed === shown;
       }
       panel.querySelector('.then')!.after(picker.querySelector('[data-others]')!);
     }
+    syncHero();
   }
 
   interface Manifest {
@@ -486,6 +484,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
         link.href = `${file.url}?${commit}`;
         if (size) size.textContent = megabytes(file.size);
       }
+      syncHero();
       const date = day(m.published);
       const build = picker.querySelector('[data-build]')!;
       build.textContent = `Version ${m.version}, built from `;

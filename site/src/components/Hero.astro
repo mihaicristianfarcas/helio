@@ -4,7 +4,10 @@
 //! on a bad network: frames keep coming on a link that loses packets or
 //! narrows, docs/benchmarks.md, "Bad links", against Moonlight’s 84–85% and
 //! 21–41%, figures in Latency.astro), then what Helio is in one sentence,
-//! the downloads (Install.astro) and the repository; then a real
+//! the download button (which starts the visitor's system download directly
+//! whenever known and available, set before the first paint and kept in step
+//! with latest.json by Install.astro, falling back to #install otherwise) and
+//! the repository; then a real
 //! stream (scripts/capture-hero.sh): Helio's window on a MacBook, the
 //! client, in front of the host's Overview of that same session on a Windows
 //! PC's monitor. The screens are pictures, menu bar, Dock and taskbar
@@ -14,10 +17,14 @@ import Icon from './Icon.astro';
 import SystemMark from './SystemMark.astro';
 import stream from '../assets/hero/stream.webp';
 import host from '../assets/hero/host.webp';
+import { DEFAULT_FILE, type System } from '../lib/downloads';
+import { download, release } from '../lib/release';
 import { REPO } from '../lib/repo';
 import { short, stars } from '../lib/stars';
 
 const count = await stars();
+const built = await release();
+const href = (system: System) => download(DEFAULT_FILE[system], built).href;
 const hostAlt =
   'Helio on the host, gaming-pc, a Windows PC: This computer → Overview, streaming to macbook at 2240 × 1480, 120 fps in HEVC, 93 frames a second sent, a host latency of 10.9 ms.';
 const streamAlt =
@@ -35,7 +42,14 @@ const streamAlt =
       WireGuard tunnel. One native Rust app for macOS, Windows and Linux, GPL-3.0, no account or telemetry. Public beta.
     </p>
     <div class="actions rise" style="--i: 2">
-      <a class="button primary" href="#install">
+      <a
+        class="button primary"
+        href="#install"
+        data-hero-download
+        data-macos={href('macos')}
+        data-windows={href('windows')}
+        data-linux={href('linux')}
+      >
         <span class="mark">
           <Icon name="download" size={17} />
           <SystemMark system="macos" />
@@ -345,3 +359,17 @@ const streamAlt =
     background: radial-gradient(closest-side, rgb(0 0 0 / 0.5), transparent);
   }
 </style>
+
+<script is:inline>
+  // Point the hero's Download button straight at the visitor's system before
+  // the first paint, matching its mark and label (layouts/Base.astro). Without
+  // a known desktop system, or when that system's build is missing, it stays
+  // #install. Install.astro keeps it in step with latest.json.
+  (() => {
+    const os = document.documentElement.dataset.os;
+    if (!os) return;
+    const link = document.querySelector('[data-hero-download]');
+    const href = link?.getAttribute('data-' + os);
+    if (href) link.setAttribute('href', href);
+  })();
+</script>

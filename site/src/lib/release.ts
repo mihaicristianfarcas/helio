@@ -1,11 +1,11 @@
-//! The release the downloads are (latest.json), for the download card. The
-//! build reads it once, so the card has its version, its sizes and its links
-//! in the HTML from the first paint and nothing in it moves as the page loads;
-//! the page reads it again in the browser and changes the card only for a
-//! newer release (components/Install.astro). A build with no network, or an
-//! answer that is not a release, leaves the card to the browser, as stars.ts
-//! does: this never fails the build.
-import { MANIFEST } from './downloads';
+//! The release the downloads are (latest.json), for the hero and the download
+//! card. The build reads it once, so the hero's button and the card have their
+//! version, sizes and links in the HTML from the first paint and nothing moves
+//! as the page loads; the page reads it again in the browser and updates them
+//! only for a newer release (components/Install.astro). A build with no
+//! network, or an answer that is not a release, leaves them to the browser, as
+//! stars.ts does: this never fails the build.
+import { MANIFEST, type File } from './downloads';
 
 export interface Release {
   version: string;
@@ -52,3 +52,17 @@ export const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 
 /** November 5, 2026: the day in UTC, so the build and every browser name the same one. */
 export const day = (iso: string) => new Date(iso).toLocaleDateString('en', { dateStyle: 'long', timeZone: 'UTC' });
+
+/**
+ * A download as the release the page is built with has it: its address with
+ * the commit (a browser that kept an earlier build does not hand it back) and
+ * its size, or, where the release lacks it, not built yet. Without a release,
+ * the fixed address alone, for the script to complete.
+ */
+export function download(file: File, built: Release | null) {
+  if (!built) return { href: file.url, size: '', missing: false };
+  const entry = built.files[file.id];
+  return entry
+    ? { href: `${entry.url}?${built.commit.slice(0, 7)}`, size: megabytes(entry.size), missing: false }
+    : { href: undefined, size: 'not built yet', missing: true };
+}

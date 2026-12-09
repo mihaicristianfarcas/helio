@@ -40,3 +40,10 @@ export const FILES = {
   windows: file('Helio-windows-x86_64-setup', '.exe', 'Windows', 'windows'),
   linux: file('Helio-linux-x86_64', '.tar.gz', 'Linux', 'linux'),
 };
+
+/** Each system's default download, offered by the hero and its install panel. */
+export const DEFAULT_FILE: Record<System, File> = {
+  macos: FILES.macArm,
+  windows: FILES.windows,
+  linux: FILES.linux,
+};
