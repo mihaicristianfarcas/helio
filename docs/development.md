@@ -602,9 +602,13 @@ try the search with `npm run build` and `npm run preview`.
 Its downloads are the newest released version ([Releases](#releases)): the
 page links their fixed names (`src/lib/downloads.ts`), and the build writes
 in `latest.json`'s version, sizes and commit (`src/lib/release.ts`), so the
-download card does not move as the page loads. As it loads, the page reads
-`latest.json` again and changes the card only for a newer release; a build
-that cannot read it leaves the card to the page.
+hero's Download button and the download card do not move as the page loads.
+On a supported desktop system whose build is available, the hero's Download
+button starts that download directly; without script, on an unknown system
+or phone, or when that build is missing, it falls back to `#install`. As it
+loads, the page reads `latest.json` again and updates both the card and the
+hero button only for a newer release; a build that cannot read it leaves
+them to the page.
 The GitHub button in the header shows the repository's stars: the build
 reads them from GitHub's API (`src/lib/stars.ts`, with the workflow's
 token; a build that cannot reach GitHub leaves the button without a count)

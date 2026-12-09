@@ -66,7 +66,7 @@ function page(components = [], width = 1280) {
   return { window, document, run, enabled, stops, close: () => window.happyDOM.abort() };
 }
 
-const components = ['components/Nav.astro', 'components/Install.astro', 'components/Command.astro', 'layouts/Base.astro'];
+const components = ['components/Nav.astro', 'components/Hero.astro', 'components/Install.astro', 'components/Command.astro', 'layouts/Base.astro'];
 
 test('cached fonts cannot restore a refresh before the downloads initialize', async () => {
   const { window, document, run, close } = page();
@@ -255,7 +255,13 @@ for (const [agent, system, button, listed] of [
     try {
       Object.defineProperty(window.navigator, 'userAgent', { value: agent, configurable: true });
       run('layouts/Base.astro');
+      run('components/Hero.astro');
+      const hero = document.querySelector('[data-hero-download]');
+      const expectedHref = document.querySelector(`[data-picker] .panel[data-os="${system}"] .files [data-file]`).getAttribute('href') ?? '#install';
+      assert.equal(hero.getAttribute('href'), expectedHref, 'the hero\'s button points straight at the system\'s download before Install.astro runs');
       run('components/Install.astro');
+      assert.equal(hero.getAttribute('href'), expectedHref, 'and keeps that download once Install.astro runs');
+      if (expectedHref !== '#install') assert.ok(expectedHref.includes(button), `expected ${expectedHref} to download ${button}`);
       const marks = [...document.querySelectorAll('.hero .button svg')].filter((mark) => window.getComputedStyle(mark).display !== 'none');
       assert.deepEqual(marks.map((mark) => mark.dataset.mark), [system], 'the hero\'s button wears the system\'s mark');
       const name = { macos: 'macOS', windows: 'Windows', linux: 'Linux' }[system];
@@ -275,6 +281,18 @@ for (const [agent, system, button, listed] of [
   });
 }
 
+test('on an unrecognized desktop system the hero Download button falls back to #install', async () => {
+  const { window, document, run, close } = page();
+  try {
+    Object.defineProperty(window.navigator, 'userAgent', { value: 'Mozilla/5.0 (FreeBSD; amd64)', configurable: true });
+    run('layouts/Base.astro');
+    run('components/Hero.astro');
+    run('components/Install.astro');
+    assert.equal(document.documentElement.dataset.os, undefined);
+    assert.equal(document.querySelector('[data-hero-download]').getAttribute('href'), '#install');
+  } finally { await close(); }
+});
+
 const device = (window, agent, touch) => {
   Object.defineProperty(window.navigator, 'userAgent', { value: agent, configurable: true });
   Object.defineProperty(window.navigator, 'maxTouchPoints', { value: touch, configurable: true });
@@ -293,8 +311,10 @@ for (const [name, agent] of [
     try {
       const alerts = device(window, agent, 5);
       run('layouts/Base.astro');
+      run('components/Hero.astro');
       run('components/Install.astro');
       assert.equal(stops().filter((stop) => stop.dataset?.file).length, 0);
+      assert.equal(document.querySelector('[data-hero-download]').getAttribute('href'), '#install');
       const links = [...document.querySelectorAll('a[href$="#install"]')];
       assert.ok(links.length >= 2, 'the header and the hero still offer the download');
       for (const link of links) link.click();
@@ -333,11 +353,12 @@ test('section and skip links focus a visible action, never a heading or static r
 });
 
 test('missing downloads leave focus on an available link and cannot be followed', async () => {
-  const { window, document, run, stops, close } = page(['layouts/Base.astro']);
+  const { window, document, run, stops, close } = page(['layouts/Base.astro', 'components/Hero.astro']);
   try {
     let respond;
     window.fetch = () => new Promise((resolve) => { respond = resolve; });
     run('components/Install.astro');
+    const hero = document.querySelector('[data-hero-download]');
     const download = document.querySelector('[data-picker] .panel:not([hidden]) [data-file]');
     download.focus();
     respond({ ok: true, json: async () => ({ version: '1.0.0', commit: 'abcdef123456', published: '2026-10-04', files: {} }) });
@@ -345,6 +366,8 @@ test('missing downloads leave focus on an available link and cannot be followed'
     assert.equal(download.hasAttribute('href'), false);
     assert.ok(!stops().includes(download));
     assert.ok(document.activeElement === document.querySelector('[data-picker] .build > a'));
+    assert.equal(hero.getAttribute('href'), '#install', 'the hero button falls back to #install when its build is missing');
+    assert.ok(stops().includes(hero));
   } finally { await close(); }
 });
 
@@ -352,6 +375,7 @@ test('without JavaScript static content has no Tab stops, and every download sta
   const { document, stops, close } = page();
   try {
     assert.ok(stops().every((element) => element.matches(actions)));
+    assert.equal(document.querySelector('[data-hero-download]').getAttribute('href'), '#install');
     assert.equal(document.querySelectorAll('[data-picker] .panel[hidden]').length, 0);
     assert.ok(stops().filter((element) => element.matches('[data-file]')).length >= 6);
   } finally { await close(); }
@@ -383,7 +407,7 @@ test('the download card is built with its release, and that release arriving cha
 });
 
 test('a release newer than the build replaces the card\'s version, sizes and links', async () => {
-  const { window, document, run, close } = page(['layouts/Base.astro']);
+  const { window, document, run, close } = page(['layouts/Base.astro', 'components/Hero.astro']);
   try {
     const picker = document.querySelector('[data-picker]');
     let respond;
@@ -398,6 +422,8 @@ test('a release newer than the build replaces the card\'s version, sizes and lin
       assert.equal(link.getAttribute('href'), `https://example.org/${link.dataset.file}?fffffff`);
       assert.equal(link.hasAttribute('aria-disabled'), false);
     }
+    const active = picker.querySelector('.panel:not([hidden]) .files [data-file]');
+    assert.equal(document.querySelector('[data-hero-download]').getAttribute('href'), `https://example.org/${active.dataset.file}?fffffff`);
     for (const size of picker.querySelectorAll('[data-size]')) assert.equal(size.textContent, '12.3 MB');
   } finally { await close(); }
 });
