@@ -27,7 +27,7 @@ Tab and Shift+Tab visit the clickable links and buttons in page order, from
 the header to the footer, and every download has its own stop. The first
 Tab shows Skip to content, which moves focus to the first action in the main
 content. On the landing page, a link to one of its sections moves focus to
-the first action there, and leaves the address as it was; in the
+the first action there when it has one, and leaves the address as it was; in the
 documentation, a section's link stays in the address, to be shared.
 
 The header stays at the top, with a line under it once something has

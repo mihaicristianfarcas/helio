@@ -339,17 +339,33 @@ test('section and skip links focus a visible action, never a heading or static r
   const { document, enabled, close } = page(components);
   try {
     const links = [...document.querySelectorAll('header a[href^="#"], a.skip')];
-    assert.ok(links.length >= 3);
+    assert.ok(links.length >= 7);
     for (const link of links) {
       link.focus();
       link.click();
       const target = document.getElementById(link.getAttribute('href').slice(1));
       const first = [...target.querySelectorAll(actions)].find(enabled);
-      assert.ok(document.activeElement === first, `expected an action inside ${target.id}`);
+      assert.ok(document.activeElement === (first ?? link), `expected focus on an action for ${target.id}`);
       assert.ok(document.activeElement.matches(actions));
     }
     assert.equal(document.querySelectorAll('h1[tabindex], h2[tabindex], main[tabindex], section[tabindex]').length, 0);
   } finally { await close(); }
+});
+
+test('the header section links appear on desktop only and stay out of narrow bars and docs', async () => {
+  const desktop = page(components, 1280);
+  const mobile = page(components, 390);
+  try {
+    const desktopLinks = [...desktop.document.querySelectorAll('header .sections a')];
+    assert.deepEqual(desktopLinks.map((a) => a.getAttribute('href')), ['#app', '#private', '#agents', '#latency']);
+    assert.ok(desktopLinks.every((a) => desktop.stops().includes(a)));
+    const mobileLinks = [...mobile.document.querySelectorAll('header .sections a')];
+    assert.ok(mobileLinks.every((a) => !mobile.stops().includes(a)));
+    assert.ok(!built('/docs/').includes('aria-label="Sections"'));
+  } finally {
+    await desktop.close();
+    await mobile.close();
+  }
 });
 
 test('missing downloads leave focus on an available link and cannot be followed', async () => {
