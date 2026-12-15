@@ -37,9 +37,9 @@ switch, off until you turn it on) it lets them play this one, through
   Linux (GNOME and KDE under Wayland) hosts, so nothing is scaled or
   letterboxed. On Windows, turning hosting on installs its driver (SudoVDA)
   and the controllers' (ViGEmBus).
-- **From anywhere, without port forwarding**: hosts are found through
-  sealed records on the BitTorrent DHT, and NATs are punched from both
-  sides, with [one exception](#known-limitations).
+- **From anywhere, with no relay**: hosts are found through sealed records
+  on the BitTorrent DHT, and NATs are punched from both sides, with
+  [one exception](#known-limitations).
 - **The clipboard, both ways**: text, images, files and folders.
 - **Permissions per device**, as Apollo has them: whether it may see the
   screen, use the keyboard, mouse or controllers, copy and paste each way,
