@@ -3,7 +3,7 @@
 Stream a computer's desktop and its games to another computer, inside one
 post-quantum WireGuard tunnel.
 
-![Helio: Remote desktop that feels local. Smooth, even when your network isn't. A Windows PC's monitor shows the host's Overview of a session, and a MacBook in front shows the stream of that screen, with its statistics.](docs/images/helio.jpg)
+![Helio: Your desktop and games, anywhere. Smooth, even when your network isn't. A Windows PC's monitor shows the host's Overview of a session, and a MacBook in front shows the stream of that screen, with its statistics.](docs/images/helio.jpg)
 
 - **Public beta:** best tested with a Mac as the client, streaming a Windows
   host with an NVIDIA GPU and SudoVDA ([the test setup](docs/benchmarks.md#test-setup)).

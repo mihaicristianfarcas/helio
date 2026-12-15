@@ -16,7 +16,7 @@ import devices from '../assets/windows/devices.webp';
 <Section
   id="private"
   lead="Private, from anywhere."
-  rest="One post-quantum tunnel, no ports to forward."
+  rest="One post-quantum tunnel, no relay in between."
 >
   <Card slot="cards" title="Post-quantum, end to end">
     Picture, sound, input and the clipboard share one WireGuard tunnel with ML-KEM-768, at {TUNNEL.encrypt1200} per
@@ -32,7 +32,7 @@ import devices from '../assets/windows/devices.webp';
       </div>
     </div>
   </Card>
-  <Card slot="cards" title="No ports to forward">
+  <Card slot="cards" title="No relay in between">
     On your home network or over Tailscale, it just connects. Anywhere else, both sides swap addresses in sealed records on the
     BitTorrent DHT and punch through their routers, with no relay in between.
     <div slot="visual" class="pad">
@@ -83,8 +83,8 @@ import devices from '../assets/windows/devices.webp';
   <Point slot="points" icon="user" title="No account">
     Nothing to sign up for, and no server of ours between your devices.
   </Point>
-  <Point slot="points" icon="globe" title="One exception">
-    When both sides are behind symmetric NAT, nothing relays the stream: forward UDP 47800 to the host.
+  <Point slot="points" icon="globe" title="Symmetric NAT on both sides">
+    Nothing relays the stream: forward UDP 47800 to the host on its router.
   </Point>
 </Section>
 
